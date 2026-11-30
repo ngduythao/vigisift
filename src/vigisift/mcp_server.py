@@ -4,11 +4,10 @@ Claude Desktop...).
 uv run python -m vigisift.mcp_server        # stdio
 
 This is just one more inbound adapter, calling the same Toolbox the in-app agent
-uses: same validation, same "commands need human confirmation" rule. Writing the
-logic twice for MCP is the surest way for the two sides to drift apart.
+uses: same validation. Writing the logic twice for MCP is the surest way for the two
+sides to drift apart. Read-only: devices are switched from the console, where the
+operator who asked confirms each command.
 """
-
-from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -35,8 +34,8 @@ def _to_mcp(outcome: ToolOutcome) -> str:
 def build_server(tools: Toolbox) -> MCPServer:
     server = MCPServer(
         "vigisift",
-        instructions="Read devices and camera alerts across sites. On/off commands only create a "
-        "request waiting for a person to confirm in the UI; no tool controls a device by itself.",
+        instructions="Read devices and camera alerts across sites. Read-only: devices are "
+        "switched only from the VigiSift console, where a person confirms each command.",
     )
 
     @server.tool(description=_DESCRIPTIONS["list_devices"], annotations=_READ_ONLY)
@@ -57,13 +56,6 @@ def build_server(tools: Toolbox) -> MCPServer:
             "limit": limit,
         }
         return _to_mcp(await tools.run("get_recent_alerts", args))
-
-    @server.tool(
-        description=_DESCRIPTIONS["send_command"],
-        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False),
-    )
-    async def send_command(device_id: str, action: Literal["ON", "OFF"]) -> str:
-        return _to_mcp(await tools.run("send_command", {"device_id": device_id, "action": action}))
 
     return server
 

@@ -4,7 +4,11 @@ from decimal import Decimal
 # USD per 1 million tokens, Anthropic's direct API price. Cache writes (5-minute TTL)
 # cost 1.25 times the input price, cache reads 0.1 times. Change prices here.
 PRICES_PER_MTOK: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-opus-5-5": (Decimal("4"), Decimal("20")),
     "claude-opus-5": (Decimal("5"), Decimal("25")),
+    # Server-side fallback targets (a declined request is re-run on one of these).
+    "claude-opus-4-8": (Decimal("5"), Decimal("25")),
+    "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
     "claude-sonnet-5": (Decimal("2"), Decimal("10")),
     "claude-haiku-4-5": (Decimal("1"), Decimal("5")),
 }

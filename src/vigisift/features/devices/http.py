@@ -8,6 +8,7 @@ from vigisift.features.devices.commands import (
     BrokerUnavailableError,
     CommandService,
     DeviceNotFoundError,
+    IdempotencyKeyReusedError,
 )
 
 
@@ -31,6 +32,8 @@ async def submit_command(
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="broker_unavailable"
         ) from error
+    except IdempotencyKeyReusedError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="idempotency_key_reused") from error
     except DeviceNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="device_not_found") from error
     except InvalidTransitionError as error:

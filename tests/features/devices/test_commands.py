@@ -198,3 +198,16 @@ async def test_presence_states_are_not_commands(client: AsyncClient) -> None:
     )
 
     assert response.status_code == 422
+
+
+async def test_reusing_a_key_for_another_command_is_refused(
+    client: AsyncClient, mqtt: FakeMqttClient, command_id: str
+) -> None:
+    """Answering with the old command would report it as this one."""
+    response = await client.post(
+        "/devices/lamp-1/commands", json={"action": "OFF"}, headers={"Idempotency-Key": "k-ack"}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "idempotency_key_reused"
+    assert len(mqtt.published) == 1

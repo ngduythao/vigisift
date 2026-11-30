@@ -35,7 +35,9 @@ class ModelTurn:
     text: str
     tool_calls: list[ToolCall]
     stop: Stop
-    usage: LlmUsage | None = None
+    # One entry per model that ran: with a server-side fallback the declined attempt and the
+    # one that answered are billed separately, each at its own model's price.
+    usage: tuple[LlmUsage, ...] = ()
     # The provider's original (for example content with Anthropic thinking blocks),
     # so the adapter can send it back intact on the next turn.
     raw: Any = field(default=None, repr=False)

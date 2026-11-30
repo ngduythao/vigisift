@@ -23,6 +23,18 @@ class Usage:
     output_tokens: int = 40
     cache_read_input_tokens: int | None = 0
     cache_creation_input_tokens: int | None = 0
+    # One entry per attempt with a server-side fallback (types "message", "fallback_message").
+    iterations: list[Any] | None = None
+
+
+@dataclass
+class Hop:
+    type: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
 
 
 @dataclass
@@ -30,6 +42,7 @@ class Message:
     content: list[Block]
     stop_reason: str = "end_turn"
     usage: Usage = field(default_factory=Usage)
+    model: str = "claude-opus-5"
 
 
 def say(text: str, stop_reason: str = "end_turn") -> Message:
@@ -44,8 +57,9 @@ def call(*uses: tuple[str, str, dict[str, Any]], stop_reason: str = "tool_use") 
 
 
 class _Stream:
-    def __init__(self, message: Message) -> None:
+    def __init__(self, message: Message, fail_with: Exception | None = None) -> None:
         self._message = message
+        self._fail_with = fail_with
 
     async def __aenter__(self) -> "_Stream":
         return self
@@ -56,6 +70,10 @@ class _Stream:
     @property
     def text_stream(self) -> AsyncIterator[str]:
         async def chunks() -> AsyncIterator[str]:
+            if self._fail_with is not None:
+                # As the SDK does with a dropped connection mid-stream: raised as it is.
+                yield "partial "
+                raise self._fail_with
             for block in self._message.content:
                 if block.type == "text" and block.text:
                     for word in block.text.split(" "):
@@ -73,7 +91,7 @@ class _Messages:
         self._beta = beta
 
     def stream(self, **kwargs: Any) -> _Stream:
-        return _Stream(self._owner.reply(kwargs, self._beta))
+        return _Stream(self._owner.reply(kwargs, self._beta), self._owner.fail_with)
 
 
 class FakeAnthropicClient:
@@ -81,6 +99,7 @@ class FakeAnthropicClient:
         self.replies = list(replies)
         self.requests: list[dict[str, Any]] = []
         self.used_beta: list[bool] = []
+        self.fail_with: Exception | None = None
         self.messages = _Messages(self, beta=False)
         self.beta = type("Beta", (), {"messages": _Messages(self, beta=True)})()
 

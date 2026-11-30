@@ -7,4 +7,4 @@ from vigisift.runtime import Runtime
 
 @pytest.fixture
 def toolbox(runtime: Runtime) -> Toolbox:
-    return Toolbox(runtime.session, FakePresence(), runtime.confirmations)
+    return Toolbox(runtime.session, FakePresence(), runtime.confirmations, operator_id=1)
