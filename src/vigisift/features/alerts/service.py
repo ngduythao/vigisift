@@ -68,6 +68,9 @@ class AlertWriter:
     async def claim_check(self, *, lease_sec: float, max_attempts: int) -> Any | None:
         return await repository.claim_check(self.db, lease_sec=lease_sec, max_attempts=max_attempts)
 
+    async def release_check(self, site_id: str, review_id: str, *, claimed: datetime) -> None:
+        await repository.release_check(self.db, site_id, review_id, claimed=claimed)
+
     async def retry_check_later(
         self, site_id: str, review_id: str, *, claimed: datetime, delay_sec: float
     ) -> None:

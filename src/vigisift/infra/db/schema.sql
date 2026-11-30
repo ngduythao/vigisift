@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS camera_alerts (
     started_at        TIMESTAMPTZ NOT NULL,
     ended_at          TIMESTAMPTZ NULL,
     -- Frigate widens the times by up to 5 seconds at each end before sending the
-    -- summary. TRUE means both time columns came only from that, so they're approximate.
+    -- summary. TRUE means the start came only from that (the end has `end_approximate`).
     times_approximate BOOLEAN NOT NULL DEFAULT FALSE,
     -- From the VLM through Frigate: untrusted data, validated before writing.
     threat_level      SMALLINT NULL CHECK (threat_level BETWEEN 0 AND 2),

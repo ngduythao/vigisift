@@ -21,7 +21,8 @@ _Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 _Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 # Unix seconds, before 2100: a bigger number is a bug or an attack, and Python's datetime
 # raises on it (ValueError, OverflowError) instead of failing validation.
-_Timestamp = Annotated[float, Field(gt=0, lt=4_102_444_800, allow_inf_nan=False)]
+MAX_TIMESTAMP = 4_102_444_800
+_Timestamp = Annotated[float, Field(gt=0, lt=MAX_TIMESTAMP, allow_inf_nan=False)]
 
 
 class _Model(BaseModel):

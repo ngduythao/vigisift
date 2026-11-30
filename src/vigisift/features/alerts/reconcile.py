@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import text
 
 from vigisift.domain.alert import AlertUpdate
-from vigisift.features.alerts.payload import InvalidReviewError, parse_review_segment
+from vigisift.features.alerts.payload import MAX_TIMESTAMP, InvalidReviewError, parse_review_segment
 from vigisift.features.alerts.service import alert_writer
 from vigisift.ports.cache import Cooldown, EventBus
 from vigisift.ports.frigate import FrigateApi, FrigateSite, FrigateUnavailableError
@@ -141,4 +141,6 @@ class Reconciler:
 
 def _start_time(raw: dict[str, Any]) -> float | None:
     value = raw.get("start_time")
-    return float(value) if isinstance(value, int | float) and 0 < value < 4_102_444_800 else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if 0 < value < MAX_TIMESTAMP else None

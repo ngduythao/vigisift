@@ -288,6 +288,12 @@ _SAVE_CHECK = text(
     " rule_checked_at = now(), rule_next_try_at = NULL" + _STILL_CLAIMED + " RETURNING 1"
 )
 
+# The model server was down: give the claim back as if it never happened.
+_RELEASE_CHECK = text(
+    "UPDATE camera_alerts SET rule_next_try_at = NULL,"
+    " rule_attempts = GREATEST(rule_attempts - 1, 0)" + _STILL_CLAIMED
+)
+
 _RETRY_CHECK = text(
     "UPDATE camera_alerts SET rule_next_try_at = now() + make_interval(secs => :delay)"
     + _STILL_CLAIMED
@@ -319,6 +325,14 @@ async def save_check(
     if saved.one_or_none() is None:
         return None
     return alert_row(await _read(session, key))
+
+
+async def release_check(
+    session: AsyncSession, site_id: str, review_id: str, *, claimed: datetime
+) -> None:
+    await session.execute(
+        _RELEASE_CHECK, {"site": site_id, "review": review_id, "claimed": claimed}
+    )
 
 
 async def retry_check_later(

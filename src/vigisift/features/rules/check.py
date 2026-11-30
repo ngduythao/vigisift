@@ -5,6 +5,7 @@ VigiSift holds the rules, so it asks one easier question: "which indicator in th
 rules does this description match?". The effective level is the higher of the two scores.
 """
 
+import asyncio
 import logging
 
 from vigisift.domain.rules import (
@@ -16,7 +17,7 @@ from vigisift.domain.rules import (
 )
 from vigisift.features.alerts.service import alert_writer
 from vigisift.ports.cache import EventBus
-from vigisift.ports.llm import ChatUnavailableError
+from vigisift.ports.llm import ChatUnavailableError, ModelUnreachableError
 from vigisift.ports.rule_check import IndicatorPicker
 from vigisift.runtime import SessionScope
 
@@ -45,15 +46,16 @@ async def check_pending(
     limit: int = BATCH,
     model_timeout_sec: float = 60,
 ) -> int:
-    """Re-check up to `limit` waiting alerts. Returns the number checked.
+    """Re-check up to `limit` waiting alerts. Returns the number whose result was saved.
 
     Each alert is claimed in its own short transaction, the model is asked with no
     transaction open, and the result is saved only if the summary is still the one the model
-    saw. If the model can't answer, the alert is put off (see `retry_delay`) and this pass
-    stops, without recording a fake "no match"; the next pass starts with the next alert due.
+    saw. If the model fails on this alert (a timeout, an unusable answer), the alert is put off
+    (see `retry_delay`); if the model server is down, the claim is given back without using an
+    attempt, so an outage doesn't use up every pending alert's tries. Either way the pass stops.
     """
     checked = 0
-    while checked < limit:
+    for _ in range(limit):
         async with alert_writer(session, events) as writer:
             row = await writer.claim_check(
                 lease_sec=model_timeout_sec + _LEASE_MARGIN_SEC, max_attempts=MAX_ATTEMPTS
@@ -63,20 +65,28 @@ async def check_pending(
         rules = from_dict(row.rules)
         report = review_report(row.title, row.summary, row.scene, tuple(row.observations or ()))
         try:
-            choice = await picker.pick(check_prompt(rules, report), indicator_choices(rules))
-        except ChatUnavailableError as error:
-            log.warning("can't re-check %s/%s yet: %s", row.site_id, row.review_id, error)
+            # Bounded here too: the HTTP timeout applies to each read, and a call outliving
+            # the lease could be claimed again by another instance.
+            async with asyncio.timeout(model_timeout_sec):
+                choice = await picker.pick(check_prompt(rules, report), indicator_choices(rules))
+        except (ChatUnavailableError, TimeoutError) as error:
+            log.warning("can't re-check %s/%s yet: %r", row.site_id, row.review_id, error)
             async with alert_writer(session, events) as writer:
-                await writer.retry_check_later(
-                    row.site_id,
-                    row.review_id,
-                    claimed=row.summary_changed_at,
-                    delay_sec=retry_delay(row.rule_attempts),
-                )
+                if isinstance(error, ModelUnreachableError):
+                    await writer.release_check(
+                        row.site_id, row.review_id, claimed=row.summary_changed_at
+                    )
+                else:
+                    await writer.retry_check_later(
+                        row.site_id,
+                        row.review_id,
+                        claimed=row.summary_changed_at,
+                        delay_sec=retry_delay(row.rule_attempts),
+                    )
             break
         match = match_level(rules, choice)
         async with alert_writer(session, events) as writer:
-            await writer.save_check(
+            saved = await writer.save_check(
                 row.site_id,
                 row.review_id,
                 level=match.level,
@@ -84,5 +94,5 @@ async def check_pending(
                 sha=row.sha,
                 claimed=row.summary_changed_at,
             )
-        checked += 1
+        checked += saved
     return checked

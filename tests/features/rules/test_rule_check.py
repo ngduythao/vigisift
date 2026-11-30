@@ -8,9 +8,9 @@ from tests.fakes.ports import FakeFrigateApi, FakeIndicatorPicker
 from tests.features.alerts.frigate import START, SUMMARY, message, segment
 from vigisift.features.alerts import repository
 from vigisift.features.alerts.payload import parse_review_message
-from vigisift.features.rules.check import MAX_ATTEMPTS, check_pending
+from vigisift.features.rules.check import MAX_ATTEMPTS, check_pending, retry_delay
 from vigisift.features.rules.sync import RuleSync
-from vigisift.ports.llm import ChatUnavailableError
+from vigisift.ports.llm import ChatUnavailableError, ModelUnreachableError
 from vigisift.runtime import Runtime
 
 POCKET = "A person putting a product into their own pocket or bag"
@@ -202,10 +202,12 @@ async def test_a_summary_that_changes_while_the_model_thinks_voids_its_answer(
     await _summarised(runtime, "1.0-moved")
     picker = Gated(_picker())
     checking = asyncio.create_task(check_pending(runtime.session, picker, runtime.events))
-    await asyncio.wait_for(picker.asked.wait(), timeout=2)
-    await _summarised(runtime, "1.0-moved", BROWSING)
-    picker.release.set()
-    await checking
+    try:
+        await asyncio.wait_for(picker.asked.wait(), timeout=2)
+        await asyncio.wait_for(_summarised(runtime, "1.0-moved", BROWSING), 1)
+    finally:
+        picker.release.set()
+        await checking
 
     # The first answer (level 1, for the old summary) was dropped; the same pass then checked
     # the new summary, which matches nothing.
@@ -308,3 +310,63 @@ async def test_an_alert_raised_by_its_rules_leads_the_queue_and_counts_as_flagge
     await admin.put("/alerts/demo/1.0-raised/verdict", json={"verdict": "suspicious"})
     [site] = (await admin.get("/review-metrics")).json()
     assert (site["ai_flagged"], site["recall"]) == (1, 1.0)
+
+
+def test_retries_back_off_up_to_a_quarter_hour() -> None:
+    assert [retry_delay(n) for n in range(1, 7)] == [60, 120, 240, 480, 900, 900]
+
+
+async def _next_try_in(runtime: Runtime, review_id: str) -> tuple[float | None, int]:
+    async with runtime.session() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT EXTRACT(EPOCH FROM rule_next_try_at - now()) AS wait, rule_attempts"
+                    " FROM camera_alerts WHERE review_id = :id"
+                ),
+                {"id": review_id},
+            )
+        ).one()
+    return (None if row.wait is None else float(row.wait)), row.rule_attempts
+
+
+async def test_a_failure_on_one_alert_puts_it_off(admin: AsyncClient, runtime: Runtime) -> None:
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-off")
+    picker = _picker()
+    picker.failing = True
+
+    await check_pending(runtime.session, picker, runtime.events)
+
+    wait, attempts = await _next_try_in(runtime, "1.0-off")
+    assert attempts == 1 and wait is not None and 50 < wait <= 60
+
+
+async def test_a_model_server_outage_uses_up_no_tries(admin: AsyncClient, runtime: Runtime) -> None:
+    """An hour without Ollama used to spend all 8 tries of every pending alert."""
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-outage")
+    picker = Unreachable()
+
+    for _ in range(MAX_ATTEMPTS + 2):
+        assert await check_pending(runtime.session, picker, runtime.events) == 0
+
+    assert await _next_try_in(runtime, "1.0-outage") == (None, 0)
+    assert await check_pending(runtime.session, _picker(), runtime.events) == 1
+
+
+async def test_an_alert_given_up_is_checked_again_after_a_new_summary(
+    admin: AsyncClient, runtime: Runtime
+) -> None:
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-retry")
+    await _set(runtime, "1.0-retry", f"rule_attempts = {MAX_ATTEMPTS}")
+
+    await _summarised(runtime, "1.0-retry", BROWSING)
+
+    assert await check_pending(runtime.session, _picker(), runtime.events) == 1
+
+
+class Unreachable(FakeIndicatorPicker):
+    async def pick(self, prompt: str, choices: list[str]) -> str:
+        raise ModelUnreachableError("connection refused")

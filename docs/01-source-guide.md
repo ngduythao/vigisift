@@ -137,26 +137,16 @@ run concurrently. `apply_schema` now takes an advisory lock first. Without it, t
 runs out of 3.
 
 A full audit found the other half: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an exclusive
-lock **before** it finds the column already there. Behind any long transaction it waited, and
-every query on `camera_alerts` queued behind it, so one instance starting froze the others. Now
-`schema_state` keeps the sha of `schema.sql`: an unchanged schema runs nothing, and a changed one
-gives up on a lock after 5 seconds (the start fails and the container restarts) instead of
-freezing everyone.
+lock before it finds the column, freezing every query behind a long transaction. `schema_state`
+keeps the sha of `schema.sql`, so an unchanged schema runs nothing, and a changed one gives up on a
+lock after 5 seconds. Stop the previous version's instances before starting a new one.
 
 ## The re-check holds no lock while the model thinks
 
-The rule re-check asks a local model, which can take up to a minute. It used to hold the alert's
-row lock (`FOR UPDATE`) all that time, and an operator's verdict on that alert, which needs a
-key-share lock for its foreign key, hung until the model answered, right when operators open
-the newest alerts. Now an alert is **claimed** in its own short transaction: `rule_next_try_at`
-moves past the model's timeout (a lease, so another instance skips it), and the lock is gone
-before the model is asked. The result is saved only if `summary_changed_at` is still the one the
-model saw; a summary that changed meanwhile has already queued the alert again.
-
-A failing alert is put off (1, 2, 4, 8, then 15 minutes) and given up after 8 tries, so one
-prompt that always times out neither blocks the alerts behind it nor keeps the model busy.
-`summary_changed_at` is also the queue's clock: a re-summary days later is checked again,
-where the old window, counted from the FIRST summary, silently skipped it.
+An alert is claimed in a short transaction (a lease in `rule_next_try_at`, `SKIP LOCKED`), the model
+is asked with no transaction open, and the result is saved only if `summary_changed_at` is still the
+one the model saw. A failure on one alert puts it off (1, 2, 4, 8, then 15 minutes, 8 tries); a
+model server that is down gives the claim back without using a try.
 
 ---
 

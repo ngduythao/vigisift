@@ -46,8 +46,9 @@ async def apply_schema(engine: AsyncEngine) -> None:
     Skipping matters: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an exclusive lock on
     the table BEFORE it finds the column exists. Behind a long transaction it waits, and every
     query on the table queues behind it: one instance starting would freeze the others. So
-    the schema runs only when the file changed, and then gives up on a lock after 5 seconds
-    (the start fails, with this in the log, and the container restarts) rather than freezing.
+    the schema runs only when the file changed, and then gives up on a lock after 5 seconds (the
+    start fails with this in the log) rather than freezing. Stop instances of the previous
+    version first: they don't keep the columns a new schema adds.
     """
     sha = schema_sha()
     async with engine.begin() as connection:
