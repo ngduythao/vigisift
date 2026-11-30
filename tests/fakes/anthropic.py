@@ -15,6 +15,7 @@ class Block:
     id: str | None = None
     name: str | None = None
     input: Any = None
+    trigger: Any = None
 
 
 @dataclass

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import httpx2
 import pytest
 
@@ -86,3 +88,29 @@ async def test_a_network_error_mid_stream_means_unavailable() -> None:
 
     with pytest.raises(ChatUnavailableError):
         await _turn(llm)
+
+
+async def test_a_decline_before_any_output_is_billed_only_in_billed_categories() -> None:
+    """Anthropic bills it only for some refusal categories (docs: "How refusals are billed")."""
+
+    def reply(category: str) -> Message:
+        message = Message(
+            [
+                Block("fallback", trigger=SimpleNamespace(category=category)),
+                Block("text", text="ok"),
+            ]
+        )
+        message.model = "claude-opus-4-8"
+        message.usage = Usage(
+            iterations=[
+                Hop("message", "claude-opus-5", input_tokens=900, output_tokens=0),
+                Hop("fallback_message", "claude-opus-4-8", input_tokens=950, output_tokens=60),
+            ]
+        )
+        return message
+
+    cyber = await _turn(FakeAnthropicClient(reply("cyber")))
+    bio = await _turn(FakeAnthropicClient(reply("bio")))
+
+    assert [u.model for u in cyber.usage] == ["claude-opus-4-8"]
+    assert [u.model for u in bio.usage] == ["claude-opus-5", "claude-opus-4-8"]

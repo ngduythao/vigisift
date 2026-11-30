@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import anyio
+import pytest
 
 from tests.fakes.anthropic import FakeAnthropicClient, Hop, Usage, call, say
 from tests.fakes.ports import (
@@ -13,7 +14,7 @@ from vigisift.domain.usage import LlmUsage
 from vigisift.features.assistant.agent import Agent, AgentEvent
 from vigisift.features.assistant.tools import Toolbox
 from vigisift.infra.llm.anthropic_chat import AnthropicChatModel
-from vigisift.ports.llm import ModelTurn
+from vigisift.ports.llm import ChatUnavailableError, ModelTurn
 
 
 async def _run(agent: Agent, question: str = "anything new?") -> list[AgentEvent]:
@@ -147,6 +148,7 @@ async def test_an_answer_cut_off_by_the_client_still_counts_toward_the_budget(
     usages: list[LlmUsage] = []
 
     async def sink(usage: LlmUsage) -> None:
+        await asyncio.sleep(0)  # the ledger writes to Postgres
         usages.append(usage)
 
     agent = Agent(_Hanging(), toolbox, budget, sink)
@@ -177,3 +179,30 @@ async def test_every_model_of_a_fallback_reaches_the_ledger_and_the_budget(
 
     assert [u.model for u in usages] == ["claude-opus-5", "claude-opus-4-8"]
     assert budget.spent == 250
+
+
+class _Refused:
+    """A paid model whose provider refuses the request before answering (a 429 after retries)."""
+
+    name = "claude-opus-5"
+    paid = True
+
+    async def stream(
+        self, system: str, transcript: list[Any], tools: list[dict[str, Any]]
+    ) -> AsyncIterator[str | ModelTurn]:
+        raise ChatUnavailableError("RateLimitError")
+        yield ""  # pragma: no cover (makes this an async generator)
+
+
+async def test_a_request_the_provider_refused_up_front_costs_nothing(toolbox: Toolbox) -> None:
+    budget = FakeTokenBudget()
+    usages: list[LlmUsage] = []
+
+    async def sink(usage: LlmUsage) -> None:
+        usages.append(usage)
+
+    with pytest.raises(ChatUnavailableError):
+        async for _ in Agent(_Refused(), toolbox, budget, sink).run("anything new?"):
+            pass
+
+    assert budget.spent == 0 and usages == []

@@ -41,3 +41,12 @@ async def test_alert_arguments_are_bounded(toolbox: Toolbox) -> None:
     outcome = await toolbox.run("get_recent_alerts", {"since_minutes": 99999})
 
     assert outcome.is_error
+
+
+async def test_without_an_operator_no_command_can_be_proposed(runtime: Runtime) -> None:
+    """The MCP server has no signed-in operator: nobody could ever confirm its command."""
+    tools = Toolbox(runtime.session, FakePresence(), runtime.confirmations)
+
+    outcome = await tools.run("send_command", {"device_id": "lamp-1", "action": "OFF"})
+
+    assert outcome.is_error and outcome.confirmation is None

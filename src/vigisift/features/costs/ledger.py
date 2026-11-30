@@ -1,14 +1,24 @@
+import logging
 from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vigisift.domain.usage import LlmUsage, cost_usd
+from vigisift.domain.usage import PRICES_PER_MTOK, LlmUsage, cost_usd
+
+log = logging.getLogger(__name__)
+_unpriced: set[str] = set()
 
 
 async def record_call(session: AsyncSession, purpose: str, usage: LlmUsage) -> Decimal:
     cost = cost_usd(usage)
+    local = usage.model.startswith("ollama:")
+    if usage.model not in PRICES_PER_MTOK and not local and usage.model not in _unpriced:
+        _unpriced.add(usage.model)
+        log.warning("no price for %s: its calls are recorded at $0", usage.model)
+    if usage.estimated:
+        purpose = f"{purpose}-estimate"
     await session.execute(
         text(
             "INSERT INTO llm_calls (purpose, model, input_tokens, output_tokens,"

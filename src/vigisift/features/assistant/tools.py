@@ -99,9 +99,8 @@ def _error(message: str) -> ToolOutcome:
 class Toolbox:
     """Runs tools for the model. The model only PROPOSES calls; everything real happens here.
 
-    This home is a single household, so there's no concept of users yet. In a multi-household
-    system identity must come from the authenticated session and be passed in here, never
-    taken from model-generated arguments.
+    Who is asking comes from the signed-in session (`operator_id`), never from the model's
+    arguments: a proposed command waits for that operator's own click.
     """
 
     def __init__(

@@ -3,20 +3,34 @@ from typing import Any
 
 from vigisift.domain.usage import LlmUsage
 
+# Refusal categories billed even when the model declined before any output (Anthropic's
+# "Refusals and fallback" docs, "How refusals are billed"); the others aren't.
+_BILLED_REFUSALS = frozenset({"bio", "frontier_llm", "reasoning_extraction"})
 
-def usage_from_anthropic(model: str, usage: Any) -> tuple[LlmUsage, ...]:
+
+def usage_from_anthropic(
+    requested: str, served: str, usage: Any, refusals: list[str | None] | None = None
+) -> tuple[LlmUsage, ...]:
     """Read `response.usage` from the Anthropic SDK, one entry per model that ran.
 
-    With a server-side fallback, `usage.iterations` lists every attempt (the declined one
-    included, billed at its own model's rate) and top-level usage covers only the attempt that
-    produced the message, so the iterations are the bill. Without one, top-level usage is.
+    With a server-side fallback, `usage.iterations` lists every attempt and top-level usage
+    covers only the attempt that produced the message, so the iterations are the bill: each at
+    its own model's price (a declined `message` entry without a model is the requested one),
+    and a decline before any output only when its category is billed. `refusals` are the
+    categories of the turn's `fallback` blocks, in order.
     """
     iterations = getattr(usage, "iterations", None) or []
-    if iterations:
-        return tuple(
-            _one(canonical_model(getattr(hop, "model", None) or model), hop) for hop in iterations
-        )
-    return (_one(model, usage),)
+    if not iterations:
+        return (_one(served, usage),)
+    categories = iter(refusals or [])
+    hops = []
+    for hop in iterations:
+        declined = hop.type == "message" and not int(hop.output_tokens or 0)
+        if declined and next(categories, None) not in _BILLED_REFUSALS:
+            continue
+        default = requested if hop.type == "message" else served
+        hops.append(_one(canonical_model(getattr(hop, "model", None) or default), hop))
+    return tuple(hops)
 
 
 def _one(model: str, usage: Any) -> LlmUsage:

@@ -96,7 +96,14 @@ class AnthropicChatModel:
             ],
             stop=_STOPS.get(final.stop_reason, "end"),
             usage=usage_from_anthropic(
-                canonical_model(getattr(final, "model", None) or self.name), final.usage
+                canonical_model(self.name),
+                canonical_model(getattr(final, "model", None) or self.name),
+                final.usage,
+                [
+                    getattr(getattr(b, "trigger", None), "category", None)
+                    for b in final.content
+                    if b.type == "fallback"
+                ],
             ),
             raw=content,
         )
@@ -104,7 +111,7 @@ class AnthropicChatModel:
 
 # Blocks that belong to the model that produced them: before a fallback they came from a
 # model that declined, and the API rejects them echoed back (docs: refusals and fallback).
-_DECLINED_ONLY = frozenset({"thinking", "redacted_thinking", "tool_use", "server_tool_use"})
+_DECLINED_ONLY = frozenset({"thinking", "redacted_thinking", "tool_use", "connector_text"})
 
 
 def answered_part(content: list[Any]) -> list[Any]:

@@ -126,3 +126,11 @@ async def test_a_dead_ollama_is_chat_unavailable() -> None:
 
     with pytest.raises(ChatUnavailableError):
         await _collect(OllamaChatModel(transport=httpx.MockTransport(refuse)), ["?"])
+
+
+async def test_a_garbled_stream_is_chat_unavailable() -> None:
+    def garbled(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b'{"message": {"content": "hi"}}\nnot json\n')
+
+    with pytest.raises(ChatUnavailableError):
+        await _collect(OllamaChatModel(transport=httpx.MockTransport(garbled)), ["?"])
