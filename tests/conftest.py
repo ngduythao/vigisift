@@ -14,6 +14,7 @@ from vigisift.config import Settings
 from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.auth.passwords import hash_password
 from vigisift.infra.db.database import apply_schema, create_engine
+from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,10 +89,17 @@ def frigate() -> FakeFrigateApi:
 
 
 @pytest.fixture
+def clip_boxer() -> ClipBoxer | None:
+    """No detector model, as in a default install. Box tests override this fixture."""
+    return None
+
+
+@pytest.fixture
 async def app(
     settings: Settings,
     mqtt: FakeMqttClient,
     frigate: FakeFrigateApi,
+    clip_boxer: ClipBoxer | None,
 ) -> AsyncIterator[FastAPI]:
     engine = create_engine(settings)
     await apply_schema(engine)
@@ -122,7 +130,7 @@ async def app(
             )
     await engine.dispose()
 
-    app = create_app(settings, mqtt, frigate=frigate)
+    app = create_app(settings, mqtt, frigate=frigate, clip_boxer=clip_boxer)
     async with app.router.lifespan_context(app):
         yield app
 

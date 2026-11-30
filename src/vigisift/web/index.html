@@ -135,6 +135,13 @@
   .detail-main > .fact { margin-bottom: 0; }
   .clip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; box-sizing: border-box; width: 100%; aspect-ratio: 16 / 9; max-height: 320px; overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunken); color: var(--text-2); text-align: center; }
   .clip video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .clip { position: relative; }
+  .clip canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .clip-tools { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .clip-tools:empty { display: none; }
+  .clip-tools .clip-link { margin-top: 0; }
+  .box-toggle { padding: 0; border: 0; background: none; color: var(--text-3); font-size: 12px; text-decoration: underline; cursor: pointer; }
+  .box-toggle:hover { color: var(--text); }
   .clip p { padding: 0 16px; }
   .clip-link { display: inline-block; margin-top: 8px; color: var(--text-3); font-size: 12px; }
   .clip-link:hover { color: var(--text); }
@@ -666,11 +673,83 @@ const CLIP_MESSAGES = {
   503: "Can't reach this site's Frigate right now.",
 };
 
+const BOXES_KEY = "vigisift.boxes";
+// Drawn over footage, not the page: the same bright colours in light and dark mode.
+const BOX_COLOURS = { person: "#22d3ee", backpack: "#facc15", handbag: "#facc15", suitcase: "#facc15" };
+
+// The boxes at time `t`: between two analysed frames each object slides from one box to the
+// next, so it follows the person instead of jumping ten times a second.
+function boxesAt(data, t) {
+  const frames = data.frames;
+  let lo = 0, hi = frames.length - 1;
+  if (hi < 0 || t < frames[0].t - data.step) return [];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (frames[mid].t <= t) lo = mid; else hi = mid - 1;
+  }
+  const now = frames[lo], next = frames[lo + 1];
+  if (!next) return t - now.t <= data.step * 1.5 ? now.boxes : [];
+  const gap = next.t - now.t;
+  // A slow camera (a few frames a second) still slides; across a gap in the recording the
+  // last boxes stay up for half of it rather than drifting through footage that isn't there.
+  if (gap > 1) return t - now.t <= gap / 2 ? now.boxes : [];
+  const k = Math.min(Math.max((t - now.t) / gap, 0), 1);
+  const later = new Map(next.boxes.map((b) => [b[0], b]));
+  return now.boxes.map((b) => {
+    const n = later.get(b[0]);
+    return n ? [b[0], b[1], b[2], ...b.slice(3).map((v, i) => v + (n[3 + i] - v) * k)] : b;
+  });
+}
+
+// A canvas over the video, redrawn every frame while the alert is open.
+function drawBoxes(video, box, data) {
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  box.append(canvas);
+  const context = canvas.getContext("2d");
+  let frame = 0;
+  const draw = () => {
+    frame = requestAnimationFrame(draw);
+    const ratio = window.devicePixelRatio || 1;
+    const width = box.clientWidth, height = box.clientHeight;
+    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+      canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    if (canvas.hidden || !video.videoWidth) return;
+    // Where the picture sits inside the player: `object-fit: contain` leaves bars.
+    const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+    const shownW = video.videoWidth * scale, shownH = video.videoHeight * scale;
+    const left = (width - shownW) / 2, top = (height - shownH) / 2;
+    context.lineWidth = 2;
+    context.font = "600 11px Inter, system-ui, sans-serif";
+    context.textBaseline = "top";
+    for (const [track, label, score, x, y, w, h] of boxesAt(data, video.currentTime)) {
+      const colour = BOX_COLOURS[label] ?? "#22d3ee";
+      const bx = left + x * shownW, by = top + y * shownH, bw = w * shownW, bh = h * shownH;
+      context.strokeStyle = colour;
+      context.strokeRect(bx, by, bw, bh);
+      const tag = `${label} #${track} · ${Math.round(score * 100)}%`;
+      const tagW = context.measureText(tag).width + 8;
+      const tagY = by - 16 >= top ? by - 16 : by;
+      context.fillStyle = colour;
+      context.fillRect(bx - 1, tagY, tagW, 16);
+      context.fillStyle = "#0a0a0a";
+      context.fillText(tag, bx + 3, tagY + 2);
+    }
+  };
+  draw();
+  return { canvas, stop: () => cancelAnimationFrame(frame) };
+}
+
 function clipColumn(a) {
   const src = `/alerts/${encodeURIComponent(a.site_id)}/${encodeURIComponent(a.review_id)}/clip`;
   const column = document.createElement("div"); column.className = "clip-column";
   const box = document.createElement("div"); box.className = "clip";
-  let controller, timer, objectUrl;
+  const base = src.slice(0, -"/clip".length);
+  let controller, timer, objectUrl, overlay, toggle;
+  const tools = document.createElement("div"); tools.className = "clip-tools";
 
   const show = (message, retry) => {
     const again = text("button", "Try again");
@@ -692,10 +771,58 @@ function clipColumn(a) {
       objectUrl = URL.createObjectURL(blob);
       const video = Object.assign(document.createElement("video"), { controls: true, playsInline: true, src: objectUrl });
       video.setAttribute("aria-label", `Clip: ${titleOf(a)}`);
-      video.onerror = () => show("This clip can't be played in this browser.", false);
+      video.onerror = () => {
+        overlay?.stop(); overlay = null; toggle?.remove();
+        show("This clip can't be played in this browser.", false);
+      };
       box.replaceChildren(video);
+      // Asked for once the clip is here: both pull the clip from the site's Frigate, and the
+      // one the operator is waiting for goes first.
+      offerBoxes(video, signal);
     } catch (error) {
       if (error.name !== "AbortError" && error.message !== "not_authenticated") show("Couldn't load this clip.", true);
+    }
+  }
+
+  // Boxes are extra: without them (no detector set, the detector busy, or a failure) the
+  // clip plays alone. Turned off, they aren't even worked out.
+  async function fetchBoxes(signal) {
+    try {
+      const response = await api(`${base}/boxes`, { signal });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function offerBoxes(video, signal) {
+    toggle = text("button", "");
+    toggle.type = "button"; toggle.className = "box-toggle";
+    const set = (on) => {
+      if (overlay) overlay.canvas.hidden = !on;
+      toggle.textContent = on ? "Hide boxes" : "Show boxes";
+    };
+    const draw = async () => {
+      const data = await fetchBoxes(signal);
+      if (signal.aborted || !data) return false;
+      overlay = drawBoxes(video, box, data);
+      return true;
+    };
+    toggle.onclick = async () => {
+      const on = !overlay || overlay.canvas.hidden;
+      remember(BOXES_KEY, on ? null : "off");
+      if (on && !overlay) {
+        toggle.disabled = true; toggle.textContent = "Loading boxes…";
+        if (!(await draw())) { toggle.textContent = "No boxes for this clip"; return; }
+        toggle.disabled = false;
+      }
+      set(on);
+    };
+    if (remembered(BOXES_KEY) === "off") {
+      set(false);
+      tools.prepend(toggle);
+    } else {
+      draw().then((drawn) => { if (drawn) { set(true); tools.prepend(toggle); } });
     }
   }
 
@@ -706,14 +833,15 @@ function clipColumn(a) {
     clearTimeout(timer);
     controller?.abort();
     box.querySelector("video")?.pause();
+    overlay?.stop();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   };
-  column.append(box);
+  column.append(box, tools);
   // The server builds the link from a ui_url it checked is http(s); check again before using it.
   if (/^https?:\/\//.test(a.link)) {
     const link = text("a", "Open in Frigate");
     link.className = "clip-link"; link.href = a.link; link.target = "_blank"; link.rel = "noopener noreferrer";
-    column.append(link);
+    tools.append(link);
   }
   return column;
 }

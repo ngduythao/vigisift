@@ -276,6 +276,21 @@ async def clip_source(session: AsyncSession, site_id: str, review_id: str) -> Fr
     return FrigateSite(row.id, row.api_url) if row else None
 
 
+async def clip_is_final(session: AsyncSession, site_id: str, review_id: str) -> bool:
+    """Whether the alert ended long enough ago for Frigate to have its whole clip.
+
+    The last recording segment is written a few seconds after the review ends.
+    """
+    final = await session.scalar(
+        text(
+            "SELECT ended_at < NOW() - INTERVAL '1 minute' FROM camera_alerts"
+            " WHERE site_id = :site AND review_id = :review"
+        ),
+        {"site": site_id, "review": review_id},
+    )
+    return bool(final)
+
+
 async def list_sites(session: AsyncSession) -> list[dict[str, Any]]:
     rows = await session.execute(text("SELECT id, name, ui_url FROM sites ORDER BY name"))
     return [dict(row._mapping) for row in rows]

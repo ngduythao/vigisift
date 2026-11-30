@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vigisift.config import Settings
 from vigisift.features.telemetry.hub import TelemetryHub
 from vigisift.ports.cache import (
+    BoxCache,
     Confirmations,
     Cooldown,
     EventBus,
@@ -19,6 +20,7 @@ from vigisift.ports.frigate import FrigateApi
 from vigisift.ports.llm import ChatModel
 from vigisift.ports.messaging import MqttClient
 from vigisift.ports.rule_check import IndicatorPicker
+from vigisift.ports.vision import ClipBoxer
 
 # Open a transaction: commit when the block finishes, roll back on an error.
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -43,7 +45,10 @@ class Runtime:
     confirmations: Confirmations
     sessions: Sessions
     login_attempts: LoginAttempts
+    box_cache: BoxCache
     frigate: FrigateApi
     chat_model: ChatModel | None
     # None when the rule re-check is off.
     rule_picker: IndicatorPicker | None = None
+    # None when no detector model is set: clips play without boxes.
+    clip_boxer: ClipBoxer | None = None

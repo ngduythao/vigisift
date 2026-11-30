@@ -15,7 +15,8 @@ FROM python:3.14-slim
 RUN useradd --system --uid 10001 app
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+# ONNX Runtime (boxes over clips) would otherwise send usage telemetry to Microsoft.
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 ORT_DISABLE_TELEMETRY=1
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "--factory", "vigisift.app:create_app", "--host", "0.0.0.0", "--port", "8000"]

@@ -109,8 +109,11 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-false}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Boxes over clips: BOX_MODEL_PATH=/models/yolov9-t-320.onnx (README, "Boxes over clips").
+      BOX_MODEL_PATH: ${BOX_MODEL_PATH:-}
     volumes:
       - ./deploy/certs:/certs:ro
+      - ./deploy/frigate/config/model_cache:/models:ro
     ports:
       - "127.0.0.1:8000:8000"
 
