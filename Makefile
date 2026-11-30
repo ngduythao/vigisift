@@ -52,7 +52,7 @@ detector:
 		--endpoint tcp://127.0.0.1:5555 --model deploy/frigate/config/model_cache/yolov9-t-320.onnx
 
 demo: frigate-config
-	docker compose up -d --build --wait
+	docker compose up -d --build --wait --wait-timeout 300
 	docker compose exec api python scripts/seed.py
 
 mcp:

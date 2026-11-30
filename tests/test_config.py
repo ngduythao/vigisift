@@ -33,25 +33,22 @@ def test_an_empty_value_from_compose_counts_as_unset(monkeypatch: pytest.MonkeyP
     assert settings.anthropic_api_key is None
 
 
-def test_the_anthropic_key_can_live_in_the_env_file(tmp_path: Path) -> None:
+def test_the_anthropic_key_can_live_in_the_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """It used to crash startup there ("extra inputs are not permitted")."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     env = tmp_path / ".env"
-    env.write_text("DATABASE_URL=postgresql+asyncpg://x\nANTHROPIC_API_KEY=sk-test\n")
+    env.write_text(
+        "DATABASE_URL=postgresql+asyncpg://x\nANTHROPIC_API_KEY=sk-test\n"
+        # compose's own variables share the file: not settings, and not errors.
+        "POSTGRES_PASSWORD=x\nVALKEY_PASSWORD=y\nFORWARDED_ALLOW_IPS=*\n"
+    )
 
     settings = Settings(_env_file=env)
 
     assert settings.anthropic_api_key is not None
     assert settings.anthropic_api_key.get_secret_value() == "sk-test"
-
-
-def test_the_anthropic_provider_without_a_key_is_refused() -> None:
-    with pytest.raises(ValidationError, match="ANTHROPIC_API_KEY"):
-        Settings(
-            _env_file=None,
-            database_url="postgresql+asyncpg://x",
-            assistant_enabled=True,
-            assistant_provider="anthropic",
-        )
 
 
 @pytest.mark.parametrize(

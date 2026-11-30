@@ -49,5 +49,5 @@ jobs:
       - name: Test
         run: uv run pytest
 
-      - name: Build image
-        run: docker build --tag vigisift:ci .
+      - name: Build and start the api (networks, health check)
+        run: docker compose up -d --build --wait --wait-timeout 180 api

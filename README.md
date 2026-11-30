@@ -174,6 +174,18 @@ Running it for real, behind a TLS reverse proxy:
 
 Only the api reaches Postgres and Valkey; every VigiSift setting passes through compose.
 
+Upgrading a stack from before this layout: Postgres moves to the named volume `postgres-data`,
+so copy the old data across once, or the next `up` starts empty, and Valkey now has a password
+(set `REDIS_URL` with it if `.env` sets one):
+
+```bash
+old=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$(docker compose ps -q postgres)")
+docker compose stop postgres && docker compose create postgres
+docker run --rm -v "$old":/from:ro -v "$(basename "$PWD")_postgres-data":/to \
+  postgres:16.14-alpine cp -a /from/. /to/
+make up
+```
+
 Try it all on the dev stack with a private CA:
 
 ```bash

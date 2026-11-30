@@ -132,8 +132,7 @@ services:
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
-      # Every other setting passes through as is; an empty one means "the default" (the
-      # settings ignore empty values).
+      # Settings pass through as is; an empty one means "the default" (empty values are ignored).
       ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-}
       ASSISTANT_PROVIDER: ${ASSISTANT_PROVIDER:-}
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
@@ -148,8 +147,33 @@ services:
       # Boxes over clips: BOX_MODEL_PATH=/models/yolov9-t-320.onnx (README, "Boxes over clips").
       BOX_MODEL_PATH: ${BOX_MODEL_PATH:-}
       BOX_MAX_CLIP_MB: ${BOX_MAX_CLIP_MB:-}
+      # The rest, so any setting can be set for the container too (empty = default).
+      API_DOCS: ${API_DOCS:-}
+      BOX_CACHE_TTL_SEC: ${BOX_CACHE_TTL_SEC:-}
+      BOX_FPS: ${BOX_FPS:-}
+      COMMAND_SWEEP_SEC: ${COMMAND_SWEEP_SEC:-}
+      COMMAND_TIMEOUT_SEC: ${COMMAND_TIMEOUT_SEC:-}
+      EVENTS_CHANNEL: ${EVENTS_CHANNEL:-}
+      FRIGATE_INITIAL_LOOKBACK_SEC: ${FRIGATE_INITIAL_LOOKBACK_SEC:-}
+      FRIGATE_RECONCILE_INTERVAL_SEC: ${FRIGATE_RECONCILE_INTERVAL_SEC:-}
+      FRIGATE_RECONCILE_OVERLAP_SEC: ${FRIGATE_RECONCILE_OVERLAP_SEC:-}
+      FRIGATE_TIMEOUT_SEC: ${FRIGATE_TIMEOUT_SEC:-}
+      LLM_DAILY_TOKEN_BUDGET: ${LLM_DAILY_TOKEN_BUDGET:-}
+      LOGIN_MAX_FAILURES: ${LOGIN_MAX_FAILURES:-}
+      LOGIN_WINDOW_SEC: ${LOGIN_WINDOW_SEC:-}
+      PRESENCE_TTL_SEC: ${PRESENCE_TTL_SEC:-}
+      RULE_CHECK_ENABLED: ${RULE_CHECK_ENABLED:-}
+      RULE_CHECK_INTERVAL_SEC: ${RULE_CHECK_INTERVAL_SEC:-}
+      RULE_CHECK_KEEP_ALIVE: ${RULE_CHECK_KEEP_ALIVE:-}
+      RULE_CHECK_NUM_CTX: ${RULE_CHECK_NUM_CTX:-}
+      RULE_CHECK_TIMEOUT_SEC: ${RULE_CHECK_TIMEOUT_SEC:-}
+      RULE_SYNC_INTERVAL_SEC: ${RULE_SYNC_INTERVAL_SEC:-}
+      SESSION_MAX_AGE_SEC: ${SESSION_MAX_AGE_SEC:-}
+      SESSION_TTL_SEC: ${SESSION_TTL_SEC:-}
+      WS_SESSION_CHECK_SEC: ${WS_SESSION_CHECK_SEC:-}
     extra_hosts:
-      # Ollama on the host: Docker Desktop provides this name, Linux needs this line.
+      # Ollama on the host: Docker Desktop provides this name; on Linux this line, and Ollama
+      # listening beyond 127.0.0.1 (OLLAMA_HOST=0.0.0.0).
       - "host.docker.internal:host-gateway"
     healthcheck:
       # The slim image has no curl. /healthz is 503 while MQTT or the event bus is down.
@@ -170,9 +194,9 @@ services:
 
   # HTTPS in front of the console: `make certs`, then
   # `SESSION_COOKIE_SECURE=true PUBLIC_ORIGIN=https://localhost:8443 FORWARDED_ALLOW_IPS='*' \
-  #   docker compose --profile tls up -d` and open https://localhost:8443. Inside this compose
-  # network only Caddy reaches the api's port, which is why '*' is acceptable here; with the api
-  # reachable from elsewhere, list the proxy's address instead.
+  #   docker compose --profile tls up -d` and open https://localhost:8443. '*' is for this dev
+  # recipe only: Frigate and Mosquitto share a network with the api too, so for real use list
+  # Caddy's address instead.
   caddy:
     image: caddy:2.10.2-alpine
     profiles: [tls]

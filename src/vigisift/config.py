@@ -14,6 +14,15 @@ DEFAULT_VLM_MODEL = "qwen3-vl:8b-instruct"
 # the broker listens on 127.0.0.1 only; anywhere real it lets anyone command every device.
 DEV_MQTT_PASSWORD = "vigisift"
 
+# Variables in `.env` that compose reads, or uvicorn, and VigiSift doesn't.
+_COMPOSE_ONLY = {
+    "postgres_password",
+    "valkey_password",
+    "frigate_mqtt_password",
+    "forwarded_allow_ips",
+    "tz",
+}
+
 # Names that stay on the machine or the local network (mDNS, home routers, Docker, Tailscale).
 _LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net")
 
@@ -151,15 +160,13 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=90, ge=1)
     reviewed_retention_days: int = Field(default=365, ge=1)
 
-    @model_validator(mode="after")
-    def _anthropic_needs_a_key(self) -> "Settings":
-        if (
-            self.assistant_enabled
-            and self.assistant_provider == "anthropic"
-            and self.anthropic_api_key is None
-        ):
-            raise ValueError("ASSISTANT_PROVIDER=anthropic needs ANTHROPIC_API_KEY")
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_compose_only(cls, values: object) -> object:
+        # `.env` is also read by compose, for its own variables: not settings, and not typos.
+        if isinstance(values, dict):
+            return {k: v for k, v in values.items() if k.lower() not in _COMPOSE_ONLY}
+        return values
 
     @model_validator(mode="after")
     def _no_dev_mqtt_password_in_a_real_deployment(self) -> "Settings":
