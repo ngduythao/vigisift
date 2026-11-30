@@ -9,6 +9,7 @@ from sqlalchemy import text
 from tests.features.alerts.frigate import START, SUMMARY, message, segment
 from vigisift.features.alerts import repository
 from vigisift.features.alerts.payload import parse_review_message
+from vigisift.features.review import repository as review_repository
 from vigisift.runtime import Runtime
 
 
@@ -207,3 +208,21 @@ async def test_the_queue_can_be_narrowed_to_one_site(client: AsyncClient, runtim
 
     assert (await client.get("/queue", params={"site_id": "other"})).json() == []
     assert len((await client.get("/queue", params={"site_id": "demo"})).json()) == 1
+
+
+async def test_an_export_over_the_limit_keeps_the_newest_labels_and_says_so(
+    client: AsyncClient, admin: AsyncClient, runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(review_repository, "EXPORT_LIMIT", 2)
+    for index in range(4):
+        await _alert(runtime, f"{index}.0-x", threat=1, start_offset=index * 60)
+        await _decide(client, f"{index}.0-x", "normal")
+
+    cut = await admin.get("/verdicts/export")
+    monkeypatch.setattr(review_repository, "EXPORT_LIMIT", 4)
+    whole = await admin.get("/verdicts/export")
+
+    labels = [json.loads(line)["review_id"] for line in cut.text.splitlines()]
+    assert labels == ["2.0-x", "3.0-x"], "the newest two, oldest first"
+    assert cut.headers["x-export-truncated"] == "true"
+    assert whole.headers["x-export-truncated"] == "false"

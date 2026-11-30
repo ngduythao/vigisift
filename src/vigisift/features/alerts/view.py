@@ -17,7 +17,10 @@ class AlertView(BaseModel):
     zones: list[str]
     started_at: datetime
     ended_at: datetime | None
+    # Frigate's widened times, not the exact ones: `times_approximate` for the start,
+    # `end_approximate` for the end (None while the alert has no end).
     times_approximate: bool
+    end_approximate: bool | None = None
     # The level Frigate gave (VLM looking at images), the level VigiSift re-checked by the
     # camera's rules, and the effective level (higher of the two) the queue uses.
     threat_level: int | None

@@ -183,3 +183,51 @@ async def test_the_startup_pass_ignores_a_leftover_lock(runtime: Runtime) -> Non
     assert await reconciler.run_once() == [], "a normal pass honours the lock"
     [result] = await reconciler.run_once(force=True)
     assert result.changed == 1
+
+
+async def test_a_review_with_an_impossible_time_is_dropped_and_the_rest_recorded(
+    runtime: Runtime,
+) -> None:
+    """Year 33658: Python's datetime raised past validation and stopped reconcile for the site."""
+    await _settled(runtime)
+    far = _ended("2.0-far") | {"end_time": 1e12}
+    frigate = FakeFrigateApi({"demo": [_ended("1.0-ok"), far]})
+
+    await _reconciler(runtime, frigate).run_once()
+
+    assert await _review_ids(runtime) == {"1.0-ok"}
+    assert await _synced_until(runtime, "demo") is not None
+
+
+async def test_a_full_page_of_bad_reviews_still_pages_back(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _settled(runtime)
+    monkeypatch.setattr(reconcile, "PAGE_SIZE", 2)
+    bad = [_ended(f"{i}.0-bad", start=START - i * 60) | {"severity": "panic"} for i in range(2)]
+    frigate = FakeFrigateApi({"demo": [*bad, _ended("9.0-older", start=START - 600)]})
+
+    await _reconciler(runtime, frigate).run_once()
+
+    assert await _review_ids(runtime) == {"9.0-older"}
+
+
+async def test_the_mark_stays_when_paging_cannot_go_further(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reviews older than the stuck page were never read: the next pass must read them."""
+    await _settled(runtime)
+    monkeypatch.setattr(reconcile, "PAGE_SIZE", 2)
+    same_start = [_ended(f"{i}.0-tie", start=START) for i in range(3)]
+    frigate = FakeFrigateApi({"demo": same_start})
+    real = frigate.reviews
+
+    async def stuck(site: Any, *, after: float, before: float, limit: int) -> list[dict[str, Any]]:
+        # A Frigate that ignores `before`: every page is the same.
+        return await real(site, after=after, before=START + 1, limit=limit)
+
+    frigate.reviews = stuck  # type: ignore[method-assign]
+
+    await _reconciler(runtime, frigate).run_once()
+
+    assert await _synced_until(runtime, "demo") is None

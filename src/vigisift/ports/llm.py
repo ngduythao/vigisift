@@ -11,6 +11,10 @@ class ChatUnavailableError(Exception):
     """The model provider can't answer (network, overload, misconfiguration)."""
 
 
+class ModelUnreachableError(ChatUnavailableError):
+    """The model server is down or failing (connection refused, 5xx): not this prompt's fault."""
+
+
 @dataclass(frozen=True)
 class ToolCall:
     id: str

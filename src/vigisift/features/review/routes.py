@@ -100,7 +100,7 @@ async def export_labels(
     _admin: AdminOperator, session: SessionDep, days: Annotated[int, Query(ge=1, le=365)] = 30
 ) -> StreamingResponse:
     """Operator labels as JSON Lines, input for the eval set. Admin only."""
-    rows = await repository.labels(session, days=days)
+    rows, truncated = await repository.labels(session, days=days)
 
     def lines() -> Iterator[str]:
         for row in rows:
@@ -109,7 +109,11 @@ async def export_labels(
     return StreamingResponse(
         lines(),
         media_type="application/x-ndjson",
-        headers={"Content-Disposition": 'attachment; filename="verdicts.jsonl"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="verdicts.jsonl"',
+            # Over the limit the oldest labels are left out: ask for fewer days to get them.
+            "X-Export-Truncated": "true" if truncated else "false",
+        },
     )
 
 
