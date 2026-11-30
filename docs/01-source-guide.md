@@ -241,13 +241,13 @@ For devices, open three windows:
 
 ```bash
 uv run python scripts/simulate_device.py lamp-1     # fake device
-# Sign in once into a cookie jar; writes also need the page's Origin.
-curl -c jar -H 'Origin: http://127.0.0.1:8000' -H 'Content-Type: application/json' \
-  -d '{"username":"<you>","password":"<password>"}' http://127.0.0.1:8000/auth/login
+# Sign in once into a cookie jar (the password is read, not typed into shell history).
+read -rsp 'Password: ' pw && printf '{"username":"<you>","password":"%s"}' "$pw" |
+  curl -c jar -H 'Content-Type: application/json' -d @- http://127.0.0.1:8000/auth/login
 curl -b jar http://127.0.0.1:8000/devices           # view states
 curl -b jar -X POST http://127.0.0.1:8000/devices/lamp-1/commands \
-  -H 'Origin: http://127.0.0.1:8000' -H 'Idempotency-Key: try-1' \
-  -H 'Content-Type: application/json' -d '{"action":"ON"}'   # send a command
+  -H 'Idempotency-Key: try-1' -H 'Content-Type: application/json' \
+  -d '{"action":"ON"}'                              # send a command
 ```
 
 Send the same command again with the **same** `Idempotency-Key` → returns `duplicate: true`,

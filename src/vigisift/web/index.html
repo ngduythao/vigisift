@@ -161,6 +161,7 @@
   .fact li.more { display: none; }
   .fact.expanded li.more { display: list-item; }
   .show-more { margin-top: 6px; padding: 3px 10px; font-size: 12px; }
+  #history-older { margin: 12px 20px; padding: 8px 14px; font-size: 13px; }
   /* The body's bottom padding would show through under a bar pinned at 0. */
   .decide { order: 5; position: sticky; bottom: -16px; margin: 0 -20px -16px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--bg); }
   .verdicts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
@@ -181,7 +182,7 @@
   #answer { white-space: pre-wrap; margin-top: 12px; color: var(--text-2); }
   #confirmations button { margin-top: 8px; }
 
-  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 13px; max-width: calc(100% - 32px); }
+  #toast { pointer-events: none; position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 13px; max-width: calc(100% - 32px); }
   dialog { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg); color: var(--text); padding: 20px; width: min(340px, calc(100% - 32px)); box-sizing: border-box; }
   dialog::backdrop { background: rgb(0 0 0 / .5); }
   dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 16px; }
@@ -398,8 +399,9 @@ const JUST_JUDGED_MS = 10000;
 // After the selected alert is swapped by someone else (another operator judged it), verdict
 // keys wait a moment: a key pressed for the old alert must not judge the new one.
 let swapGuardUntil = 0;
-// History: how far back "Load older" has gone; a live refresh keeps those older pages.
-let historyOlder = false;
+// History: the oldest start time of the pages fetched with "Load older" (null: only the
+// newest page). A live refresh reloads everything from there, so older rows stay current.
+let historyCursor = null;
 
 // Every API call goes through here: an expired session (401) returns to sign-in.
 async function api(path, options = {}) {
@@ -417,13 +419,22 @@ function showLogin(message = "") {
   $("login-error").textContent = message;
   // The next person at this screen must not get the last one's live stream, notes or lists.
   if (socket) { socket.onclose = null; socket.close(); socket = null; }
-  notes.clear(); justJudged.clear(); historyOlder = false; me = null;
+  asking?.abort();
+  for (const name of Object.keys(pending)) clearTimeout(pending[name]);
+  for (const name of Object.keys(failing)) delete failing[name];
+  retryMs = 1000;
+  notes.clear(); justJudged.clear(); saving.clear(); historyCursor = null; me = null;
+  queueTruncated = false;
   for (const list of Object.values(lists)) {
     list.loads++;
     stopClip(list.detail);
     list.items = new Map(); list.selected = null; list.rendered = list.renderedKey = null;
     list.rows.replaceChildren(); list.detail.replaceChildren();
   }
+  for (const id of ["events", "confirmations", "metrics", "devices"]) $(id).replaceChildren();
+  $("events-empty").hidden = false;
+  $("answer").textContent = ""; $("chat").reset();
+  $("queue-count").textContent = ""; $("nav-review-count").textContent = "";
 }
 
 async function start() {
@@ -444,7 +455,8 @@ async function start() {
   // A failed site list must not keep the live stream from starting.
   try { await loadSites(); } catch (error) { console.error("loading sites failed", error); }
   connectEvents();
-  await Promise.allSettled([loadQueue(), loadHistory(), loadMetrics(), loadDevices()]);
+  // Through `later`, so a first load that fails is retried like any other.
+  reloadAll(0);
 }
 
 $("login").onsubmit = async (event) => {
@@ -468,7 +480,10 @@ $("login").onsubmit = async (event) => {
 };
 
 $("logout").onclick = async () => {
-  try { await fetch("/auth/logout", { method: "POST" }); } catch { /* signed out here anyway */ }
+  // The session cookie can only be cleared by the server: if that failed, the next person at
+  // this screen would still be signed in as this operator.
+  const ok = await fetch("/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
+  if (!ok) { showToast("Couldn't sign out. Check the connection and try again."); return; }
   $("login").reset();
   showLogin();
 };
@@ -560,7 +575,8 @@ async function loadSites() {
 function chooseSite(id, reload = true) {
   currentSite = id;
   remember(SITE_KEY, id);
-  historyOlder = false;
+  historyCursor = null;
+  lists.history.items = new Map();
   renderSites();
   if (!reload) return;
   closeHistoryAlert();
@@ -935,6 +951,8 @@ function decideBar(name, a) {
     if (verdict === "suspicious") button.className = "primary";
     button.append(text("kbd", shortcut));
     button.onclick = () => decide(name, a, verdict);
+    // A save still in flight for this alert (the operator came back to it meanwhile).
+    button.disabled = saving.has(key);
     buttons.append(button);
   }
   const note = Object.assign(document.createElement("input"), { placeholder: "Add a note (optional)", maxLength: 500, value: notes.get(key) ?? "" });
@@ -1011,6 +1029,7 @@ async function decide(name, a, verdict) {
     });
     if (!response.ok) { failed(); return; }
     notes.delete(key);
+    markJudged(key, verdict, me?.username);
     if (name === "review") {
       showToast(`Marked ${verdict}. Change it in History if needed.`);
       removeFromQueue(key);
@@ -1033,7 +1052,9 @@ function renderQueueCount() {
 
 // `by` is who judged it, when someone else did (a live event); null for this operator's own.
 function removeFromQueue(key, by = null) {
-  justJudged.set(key, Date.now() + JUST_JUDGED_MS);
+  const now = Date.now();
+  for (const [judged, until] of justJudged) if (until <= now) justJudged.delete(judged);
+  justJudged.set(key, now + JUST_JUDGED_MS);
   const list = lists.review;
   if (!list.items.has(key)) return;
   const keys = [...list.items.keys()];
@@ -1042,8 +1063,12 @@ function removeFromQueue(key, by = null) {
   keepSelection("review", keys);
   renderRows("review"); renderDetail("review"); renderQueueCount();
   if (wasSelected && by && currentTab() === "review") {
-    showToast(`${by} judged the alert you had open; showing the next one.`);
+    showToast(list.selected ? `${by} judged the alert you had open; showing the next one.` : `${by} judged the alert you had open.`);
     swapGuardUntil = Date.now() + 600;
+    // A click aimed at the old alert must not land on the new one either.
+    const bar = list.detail.querySelectorAll(".verdicts button");
+    bar.forEach((b) => { b.disabled = true; });
+    setTimeout(() => bar.forEach((b) => { b.disabled = saving.has(list.selected); }), 600);
   }
 }
 
@@ -1088,39 +1113,61 @@ async function loadQueue() {
   renderQueueCount();
 }
 
-const HISTORY_PATH = () => `/alerts?limit=${PAGE_SIZE}&severity=alert&since_minutes=${7 * 24 * 60}${siteParam()}`;
+const HISTORY_PATH = () => `/alerts?severity=alert&since_minutes=${7 * 24 * 60}${siteParam()}`;
+// The API returns at most this many rows: beyond that, a refresh falls back to the newest page.
+const HISTORY_MAX = 200;
 
-// A live refresh reloads the newest page and keeps the older pages already loaded.
+// A live refresh reloads every row from the oldest page fetched so far, so a verdict on an
+// older row shows up too.
 async function loadHistory() {
-  const head = await fetchAlerts("history", HISTORY_PATH());
-  if (!head) return;
-  let rows = head;
-  if (historyOlder && head.length) {
-    const oldest = head[head.length - 1].started_at;
-    rows = [...head, ...[...lists.history.items.values()].filter((a) => a.started_at < oldest)];
+  const cursor = historyCursor;
+  const range = cursor === null
+    ? `${HISTORY_PATH()}&limit=${PAGE_SIZE}`
+    : `${HISTORY_PATH()}&limit=${HISTORY_MAX}&started_after=${encodeURIComponent(cursor)}`;
+  const rows = await fetchAlerts("history", range);
+  if (!rows) return;
+  if (cursor !== null && rows.length >= HISTORY_MAX) {
+    historyCursor = null;  // too much to keep current: back to the newest page
+    show("history", rows.slice(0, PAGE_SIZE));
   } else {
-    $("history-older").hidden = head.length < PAGE_SIZE;
+    show("history", rows);
   }
-  show("history", rows);
+  $("history-older").hidden = rows.length < PAGE_SIZE;
 }
 
+// Its own request, not through `fetchAlerts`: a live refresh and this must not cancel each other.
 $("history-older").onclick = async () => {
-  const loaded = [...lists.history.items.values()];
-  if (!loaded.length) return;
-  const before = loaded[loaded.length - 1].started_at;
+  const fetched = [...lists.history.items.values()].filter((a) => historyCursor === null || a.started_at >= historyCursor);
+  const before = historyCursor ?? fetched.at(-1)?.started_at;
+  if (!before) return;
+  const site = currentSite;
   const button = $("history-older");
   button.disabled = true;
   try {
-    const older = await fetchAlerts("history", `${HISTORY_PATH()}&started_before=${encodeURIComponent(before)}`);
-    if (!older) return;
-    historyOlder = true;
-    show("history", [...loaded, ...older]);
+    const response = await api(`${HISTORY_PATH()}&limit=${PAGE_SIZE}&started_before=${encodeURIComponent(before)}`);
+    if (!response.ok) throw new Error(`older alerts: ${response.status}`);
+    const older = await response.json();
+    if (site !== currentSite) return;
+    if (older.length) historyCursor = older.at(-1).started_at;
+    const rows = new Map([...lists.history.items, ...older.map((a) => [alertKey(a), a])]);
+    show("history", [...rows.values()].sort((x, y) => (x.started_at < y.started_at ? 1 : -1)));
     button.hidden = older.length < PAGE_SIZE;
   } catch (error) {
     console.error("loading older alerts failed", error);
     showToast("Couldn't load older alerts. Try again.");
   } finally { button.disabled = false; }
 };
+
+// Show a verdict at once on the rows that hold this alert (an older History row, or one kept
+// open), without waiting for a refresh.
+function markJudged(key, verdict, by) {
+  for (const name of ["history"]) {
+    const a = lists[name].items.get(key);
+    if (!a) continue;
+    lists[name].items.set(key, { ...a, verdict, verdict_by: by });
+    renderRows(name); renderDetail(name);
+  }
+}
 
 async function loadMetrics() {
   const response = await api("/review-metrics?days=7");
@@ -1204,9 +1251,9 @@ function setLive(on) {
 
 // After a gap in the event stream (a reconnect, or the server's own `resync`), anything may
 // have changed.
-function reloadAll() {
-  later("queue", loadQueue); later("history", loadHistory); later("metrics", loadMetrics);
-  later("devices", loadDevices);
+function reloadAll(delayMs = 1000) {
+  later("queue", loadQueue, delayMs); later("history", loadHistory, delayMs);
+  later("metrics", loadMetrics, delayMs); later("devices", loadDevices, delayMs);
 }
 
 let socket;
@@ -1225,6 +1272,7 @@ function connectEvents() {
     } else if (event.type === "alert_verdict") {
       log(`${event.by} judged ${event.site_id}/${event.review_id} ${event.verdict}`);
       removeFromQueue(`${event.site_id}/${event.review_id}`, event.by === me?.username ? null : event.by);
+      markJudged(`${event.site_id}/${event.review_id}`, event.verdict, event.by);
       later("history", loadHistory); later("metrics", loadMetrics);
     } else if (event.type === "presence") { log(`${event.device_id} is ${event.state}`); later("devices", loadDevices); }
     else if (event.type === "command") { log(`command ${event.command_id.slice(0, 8)} ${event.status}`); later("devices", loadDevices); }
