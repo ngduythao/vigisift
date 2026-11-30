@@ -81,12 +81,17 @@
         .filter((a) => minimum === null || (a.level !== null && a.level >= Number(minimum)));
       return json(rows.sort(newestFirst).slice(0, limit));
     }
-    const alertPath = path.match(/^\/alerts\/([^/]+)\/([^/]+)\/(clip|verdict)$/);
+    const alertPath = path.match(/^\/alerts\/([^/]+)\/([^/]+)\/(clip|boxes|verdict)$/);
     if (alertPath) {
       const [, siteId, reviewId, action] = alertPath.map(decodeURIComponent);
       const alert = alerts.find((a) => a.site_id === siteId && a.review_id === reviewId);
       if (!alert) return json({ detail: "alert_not_found" }, 404);
       if (action === "clip") return realFetch(`clips/${encodeURIComponent(reviewId)}.mp4`);
+      // Worked out ahead by `demo_site.py boxes`: no detector runs in the browser.
+      if (action === "boxes") {
+        const response = await realFetch(`clips/${encodeURIComponent(reviewId)}.boxes.json`);
+        return response.ok ? response : json({ detail: "boxes_off" }, 404);
+      }
       if (method === "PUT") {
         const { verdict } = JSON.parse(options.body);
         Object.assign(alert, { verdict, verdict_by: recorded.me.username, verdict_at: new Date().toISOString() });

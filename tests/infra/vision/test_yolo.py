@@ -1,0 +1,94 @@
+import io
+from fractions import Fraction
+from itertools import pairwise
+from pathlib import Path
+
+import av
+import numpy as np
+import pytest
+
+from tests.conftest import ROOT
+from vigisift.infra.vision.yolo import YoloClipBoxer, detections_from_output, frames
+from vigisift.ports.vision import ClipUnreadableError
+
+MODEL = ROOT / "deploy" / "frigate" / "config" / "model_cache" / "yolov9-t-320.onnx"
+
+
+def _clip(seconds: float = 1.0, fps: int = 25) -> bytes:
+    buffer = io.BytesIO()
+    with av.open(buffer, mode="w", format="mp4") as container:
+        stream = container.add_stream("mpeg4", rate=fps)
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        stream.time_base = Fraction(1, fps)
+        for i in range(int(seconds * fps)):
+            image = np.full((48, 64, 3), i * 5 % 255, dtype=np.uint8)
+            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            frame.pts = i
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode())
+    return buffer.getvalue()
+
+
+def _output(*candidates: tuple[float, float, float, float, int, float]) -> np.ndarray:
+    """YOLO's raw output: (4 + 80) rows, one column per candidate box."""
+    out = np.zeros((84, len(candidates)), dtype=np.float32)
+    for column, (cx, cy, w, h, cls, score) in enumerate(candidates):
+        out[:4, column] = (cx, cy, w, h)
+        out[4 + cls, column] = score
+    return out
+
+
+def test_boxes_go_back_from_the_letterboxed_square_to_the_frame() -> None:
+    # A 640x480 frame in a 320 square: scale 0.5, 40 rows of padding on top.
+    [person] = detections_from_output(_output((160, 160, 64, 120, 0, 0.9)), 640, 480, 0.5, 0, 40)
+
+    assert person.label == "person"
+    assert person.box == pytest.approx((256 / 640, 120 / 480, 128 / 640, 240 / 480))
+
+
+def test_overlapping_guesses_for_one_person_become_one_box() -> None:
+    found = detections_from_output(
+        _output((160, 160, 64, 120, 0, 0.9), (162, 161, 64, 120, 0, 0.8)), 640, 480, 0.5, 0, 40
+    )
+
+    assert [d.score for d in found] == [pytest.approx(0.9)]
+
+
+def test_only_people_and_bags_and_only_confident_ones() -> None:
+    chair, unsure_person, bag = (56, 0.9), (0, 0.3), (26, 0.35)
+    found = detections_from_output(
+        _output(
+            *(
+                (100 + i * 50, 100, 20, 20, cls, s)
+                for i, (cls, s) in enumerate([chair, unsure_person, bag])
+            )
+        ),
+        320,
+        320,
+        1,
+        0,
+        0,
+    )
+
+    assert [d.label for d in found] == ["handbag"]
+
+
+def test_frames_are_taken_every_step_and_timed_from_the_first() -> None:
+    times = [t for t, _ in frames(_clip(seconds=1, fps=25), step=0.1)]
+
+    assert len(times) == 10
+    assert times[0] == 0
+    assert all(0.079 < b - a < 0.121 for a, b in pairwise(times))
+
+
+def test_something_that_is_not_a_video_says_so() -> None:
+    with pytest.raises(ClipUnreadableError):
+        list(frames(b"not a video", step=0.1))
+
+
+@pytest.mark.skipif(not MODEL.exists(), reason="the YOLOv9-t model isn't committed (README)")
+def test_the_real_model_runs_over_a_clip() -> None:
+    clip = YoloClipBoxer(Path(MODEL)).boxes_sync(_clip(seconds=1))
+
+    assert (clip.width, clip.height) == (64, 48)
+    assert len(clip.frames) == 10

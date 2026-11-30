@@ -4,9 +4,11 @@
     VIGISIFT_USER=... VIGISIFT_PASSWORD=... uv run python scripts/demo_site.py capture
     # 2. Optionally drop alerts you don't want to show, by review id
     uv run python scripts/demo_site.py drop 1793937504.946921-i8b7rc
-    # 3. Build the site (index.html, demo.js, fonts, data, clips) into samples/demo/site
+    # 3. Work out the boxes drawn over each clip (README, "Boxes over clips")
+    uv run python scripts/demo_site.py boxes deploy/frigate/config/model_cache/yolov9-t-320.onnx
+    # 4. Build the site (index.html, demo.js, fonts, data, clips) into samples/demo/site
     uv run python scripts/demo_site.py build
-    # 4. Publish the folder, for example: npx vercel deploy --prod samples/demo/site
+    # 5. Publish the folder, for example: npx vercel deploy --prod samples/demo/site
 
 Recordings and the built site live under samples/, so clips never enter git. Only alerts
 that ended and have a clip are kept: the demo plays every alert it lists.
@@ -102,8 +104,25 @@ def drop(args: argparse.Namespace) -> None:
     recorded["alerts"] = [a for a in recorded["alerts"] if a["review_id"] not in args.review_ids]
     for review in args.review_ids:
         (DATA / "clips" / f"{review}.mp4").unlink(missing_ok=True)
+        (DATA / "clips" / f"{review}.boxes.json").unlink(missing_ok=True)
     recorded_path.write_text(json.dumps(recorded, ensure_ascii=False, indent=2))
     print(f"dropped {len(args.review_ids)}, {len(recorded['alerts'])} alerts left")
+
+
+def boxes(args: argparse.Namespace) -> None:
+    """Boxes for every recorded clip, from the same code the server runs."""
+    from vigisift.domain.boxes import to_json
+    from vigisift.infra.vision.yolo import YoloClipBoxer
+
+    boxer = YoloClipBoxer(args.model, fps=args.fps, threads=os.cpu_count() or 2)
+    clips = sorted((DATA / "clips").glob("*.mp4"))
+    for clip in clips:
+        found = boxer.boxes_sync(clip.read_bytes())
+        target = clip.with_suffix(".boxes.json")
+        target.write_text(json.dumps(to_json(found), separators=(",", ":")))
+        tracks = {b.track for frame in found.frames for b in frame.boxes}
+        print(f"{clip.stem}: {len(found.frames)} frames, {len(tracks)} objects")
+    print(f"boxes for {len(clips)} clips → {(DATA / 'clips').relative_to(ROOT)}")
 
 
 def build(_: argparse.Namespace) -> None:
@@ -141,8 +160,11 @@ p_capture = sub.add_parser("capture")
 p_capture.add_argument("--vigisift", default="http://127.0.0.1:8000")
 p_drop = sub.add_parser("drop")
 p_drop.add_argument("review_ids", nargs="+")
+p_boxes = sub.add_parser("boxes")
+p_boxes.add_argument("model", help="the YOLOv9-t ONNX file, e.g. yolov9-t-320.onnx")
+p_boxes.add_argument("--fps", type=float, default=10)
 sub.add_parser("build")
 
 if __name__ == "__main__":
     parsed = parser.parse_args()
-    {"capture": capture, "drop": drop, "build": build}[parsed.command](parsed)
+    {"capture": capture, "drop": drop, "boxes": boxes, "build": build}[parsed.command](parsed)

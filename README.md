@@ -124,6 +124,22 @@ CPU from ~99% of one core (peaks of 224%) to ~43%, Frigate and detector together
 
 The detector's socket has no authentication; `make detector` binds it to 127.0.0.1 only.
 
+Boxes over clips (optional). The console can draw a box around each person and bag as an
+alert's clip plays, labelled with a track number and the detector's confidence, so an operator
+sees what the detector saw. Frigate keeps a box for only a few moments of each object, so
+VigiSift runs YOLOv9-t over the clip again, 10 frames a second, the first time someone opens
+the alert (about a second of CPU per 17 seconds of clip on an M4 Pro), then caches the result
+for 7 days. The boxes come from the same model as Frigate's detector on a Mac, but from a second
+pass, so they can differ a little from what Frigate saw live. ONNX Runtime and the video decoder
+add about 315 MB to the api image; ONNX Runtime's usage telemetry is switched off.
+
+1. Export `yolov9-t-320.onnx` as in step 2 above and put it in
+   `deploy/frigate/config/model_cache/` (compose mounts that folder into the api at `/models`).
+2. Set `BOX_MODEL_PATH=/models/yolov9-t-320.onnx` (or the file's path when running outside
+   Docker) and restart the api. Unset, clips play without boxes.
+
+Operators can hide the boxes under the clip; the choice is remembered in that browser.
+
 Add a real site: `uv run python scripts/register_site.py <id> "<name>" --ui-url ... --api-url ...`
 prints the Frigate MQTT settings and the Mosquitto ACL block to add. For a site reached over
 the network, give VigiSift a Frigate account (admin, because pushing camera rules uses

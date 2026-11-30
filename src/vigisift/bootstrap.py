@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from vigisift.config import Settings
 from vigisift.features.telemetry.hub import TelemetryHub
+from vigisift.infra.cache.boxes import RedisBoxCache
 from vigisift.infra.cache.budget import RedisTokenBudget
 from vigisift.infra.cache.confirmations import RedisConfirmations
 from vigisift.infra.cache.cooldown import RedisCooldown
@@ -29,6 +30,7 @@ from vigisift.ports.frigate import FrigateApi
 from vigisift.ports.llm import ChatModel
 from vigisift.ports.messaging import MqttClient
 from vigisift.ports.rule_check import IndicatorPicker
+from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime, SessionScope
 
 
@@ -84,6 +86,16 @@ def build_chat_model(settings: Settings) -> ChatModel | None:
     return AnthropicChatModel(anthropic.AsyncAnthropic(max_retries=2), settings.assistant_model)
 
 
+def build_clip_boxer(settings: Settings) -> ClipBoxer | None:
+    if settings.box_model_path is None:
+        return None
+    # Imported here: ONNX Runtime and the video decoder are big, and the MCP server never
+    # draws boxes.
+    from vigisift.infra.vision.yolo import YoloClipBoxer
+
+    return YoloClipBoxer(settings.box_model_path, fps=settings.box_fps)
+
+
 def build_runtime(
     settings: Settings,
     engine: AsyncEngine,
@@ -95,6 +107,7 @@ def build_runtime(
     frigate: FrigateApi | None = None,
     chat_model: ChatModel | None = None,
     rule_picker: IndicatorPicker | None = None,
+    clip_boxer: ClipBoxer | None = None,
 ) -> Runtime:
     """Adapters passed in (fakes in tests) win over adapters built from Settings."""
     return Runtime(
@@ -109,7 +122,9 @@ def build_runtime(
         confirmations=RedisConfirmations(redis),
         sessions=RedisSessions(redis, settings.session_ttl_sec),
         login_attempts=RedisLoginAttempts(redis),
+        box_cache=RedisBoxCache(redis, settings.box_cache_ttl_sec),
         frigate=frigate or build_frigate(settings),
         chat_model=chat_model or build_chat_model(settings),
         rule_picker=rule_picker or build_rule_picker(settings),
+        clip_boxer=clip_boxer or build_clip_boxer(settings),
     )

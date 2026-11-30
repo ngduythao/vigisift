@@ -35,6 +35,7 @@ from vigisift.ports.frigate import FrigateApi
 from vigisift.ports.llm import ChatModel
 from vigisift.ports.messaging import MqttClient
 from vigisift.ports.rule_check import IndicatorPicker
+from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime
 
 # API instances in the same group share messages instead of each handling its
@@ -69,6 +70,7 @@ def create_app(
     chat_model: ChatModel | None = None,
     frigate: FrigateApi | None = None,
     rule_picker: IndicatorPicker | None = None,
+    clip_boxer: ClipBoxer | None = None,
 ) -> FastAPI:
     resolved = settings or load_settings()
 
@@ -91,6 +93,7 @@ def create_app(
             frigate=frigate,
             chat_model=chat_model,
             rule_picker=rule_picker,
+            clip_boxer=clip_boxer,
         )
         app.state.runtime = runtime
         subscribe(runtime)

@@ -4,11 +4,12 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from vigisift.dependencies import RuntimeDep, SessionDep
 from vigisift.features.alerts import repository
+from vigisift.features.alerts.boxes import clip_boxes
 from vigisift.features.alerts.view import AlertView
 from vigisift.ports.frigate import FrigateClipMissingError, FrigateUnavailableError
 
@@ -95,3 +96,20 @@ async def clip(site_id: str, review_id: str, runtime: RuntimeDep) -> StreamingRe
         # CCTV footage must not stay in a shared workstation's browser cache.
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get("/alerts/{site_id}/{review_id}/boxes")
+async def boxes(site_id: str, review_id: str, runtime: RuntimeDep) -> Response:
+    """Where each person and bag is in the alert's clip, frame by frame, for the console to draw.
+
+    404 `boxes_off` when no detector model is set: the console then plays the clip alone.
+    """
+    if runtime.clip_boxer is None:
+        raise HTTPException(status_code=404, detail="boxes_off")
+    async with runtime.session() as session:
+        site = await repository.clip_source(session, site_id, review_id)
+    if site is None:
+        raise HTTPException(status_code=404, detail="alert_not_found")
+    text = await clip_boxes(runtime, runtime.clip_boxer, site, review_id)
+    # Where people stood in CCTV footage: not for a shared workstation's cache either.
+    return Response(text, media_type="application/json", headers={"Cache-Control": "no-store"})

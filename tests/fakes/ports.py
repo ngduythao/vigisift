@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
+from vigisift.domain.boxes import ClipBoxes, FrameBoxes, TrackedBox
 from vigisift.infra.mqtt.client import Subscription, dispatch
 from vigisift.ports.frigate import (
     FrigateClipMissingError,
@@ -13,6 +14,7 @@ from vigisift.ports.frigate import (
 )
 from vigisift.ports.llm import ChatUnavailableError
 from vigisift.ports.messaging import Handler
+from vigisift.ports.vision import ClipUnreadableError
 
 
 class FakeMqttClient:
@@ -147,3 +149,19 @@ class FakeIndicatorPicker:
 
     async def aclose(self) -> None:
         pass
+
+
+class FakeClipBoxer:
+    """A fake detector: one person in the middle of every clip, after `delay_sec`."""
+
+    def __init__(self) -> None:
+        self.clips: list[bytes] = []
+        self.delay_sec = 0.0
+
+    async def boxes(self, clip: bytes) -> ClipBoxes:
+        self.clips.append(clip)
+        await asyncio.sleep(self.delay_sec)
+        if clip == b"not a video":
+            raise ClipUnreadableError("InvalidDataError")
+        person = TrackedBox(1, "person", 0.9, (0.25, 0.1, 0.5, 0.8))
+        return ClipBoxes(640, 480, 0.1, (FrameBoxes(0.0, (person,)), FrameBoxes(0.1, (person,))))
