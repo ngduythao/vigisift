@@ -8,8 +8,9 @@ from tests.fakes.ports import FakeFrigateApi, FakeIndicatorPicker
 from tests.features.alerts.frigate import START, SUMMARY, message, segment
 from vigisift.features.alerts import repository
 from vigisift.features.alerts.payload import parse_review_message
-from vigisift.features.rules.check import check_pending
+from vigisift.features.rules.check import MAX_ATTEMPTS, check_pending
 from vigisift.features.rules.sync import RuleSync
+from vigisift.ports.llm import ChatUnavailableError
 from vigisift.runtime import Runtime
 
 POCKET = "A person putting a product into their own pocket or bag"
@@ -45,6 +46,44 @@ async def _alert(client: AsyncClient, review_id: str) -> dict[str, Any]:
 
 def _picker() -> FakeIndicatorPicker:
     return FakeIndicatorPicker({"jacket pocket": POCKET})
+
+
+async def _set(runtime: Runtime, review_id: str, assignments: str) -> None:
+    async with runtime.session() as session:
+        await session.execute(
+            text(f"UPDATE camera_alerts SET {assignments} WHERE review_id = :id"),
+            {"id": review_id},
+        )
+
+
+class FailingOn(FakeIndicatorPicker):
+    """Fails on every prompt containing `word`, like one report that always times out."""
+
+    def __init__(self, word: str) -> None:
+        super().__init__()
+        self.word = word
+
+    async def pick(self, prompt: str, choices: list[str]) -> str:
+        if self.word in prompt:
+            raise ChatUnavailableError("timed out")
+        return await super().pick(prompt, choices)
+
+
+class Gated:
+    """A model that waits to answer until the test lets it."""
+
+    def __init__(self, inner: FakeIndicatorPicker) -> None:
+        self.inner = inner
+        self.asked = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def pick(self, prompt: str, choices: list[str]) -> str:
+        self.asked.set()
+        await self.release.wait()
+        return await self.inner.pick(prompt, choices)
+
+    async def aclose(self) -> None:
+        pass
 
 
 async def test_a_calm_summary_that_matches_a_rule_is_raised_to_that_level(
@@ -90,7 +129,7 @@ async def test_cameras_without_rules_are_left_alone(runtime: Runtime) -> None:
     assert picker.prompts == []
 
 
-async def test_a_model_outage_leaves_the_alert_for_the_next_pass(
+async def test_a_model_outage_puts_the_alert_off_for_a_later_pass(
     admin: AsyncClient, runtime: Runtime
 ) -> None:
     await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
@@ -100,10 +139,96 @@ async def test_a_model_outage_leaves_the_alert_for_the_next_pass(
 
     assert await check_pending(runtime.session, picker, runtime.events) == 0
     assert (await _alert(admin, "1.0-later"))["rule_level"] is None
-
     picker.failing = False
+    assert await check_pending(runtime.session, picker, runtime.events) == 0, "put off a minute"
+
+    await _set(runtime, "1.0-later", "rule_next_try_at = now()")
     assert await check_pending(runtime.session, picker, runtime.events) == 1
     assert (await _alert(admin, "1.0-later"))["rule_level"] == 1
+
+
+async def test_an_alert_that_keeps_failing_does_not_block_the_next(
+    admin: AsyncClient, runtime: Runtime
+) -> None:
+    """One prompt that always fails used to stop every alert behind it for a day."""
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-stuck")
+    await _summarised(runtime, "2.0-behind", BROWSING)
+    picker = FailingOn("jacket pocket")
+
+    assert await check_pending(runtime.session, picker, runtime.events) == 0
+    assert await check_pending(runtime.session, picker, runtime.events) == 1
+
+    assert (await _alert(admin, "2.0-behind"))["rule_level"] == 0
+    assert (await _alert(admin, "1.0-stuck"))["rule_level"] is None
+
+
+async def test_an_alert_is_given_up_after_its_last_attempt(
+    admin: AsyncClient, runtime: Runtime
+) -> None:
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-tried")
+    await _set(runtime, "1.0-tried", f"rule_attempts = {MAX_ATTEMPTS}")
+
+    assert await check_pending(runtime.session, _picker(), runtime.events) == 0
+
+
+async def test_a_verdict_and_a_merge_do_not_wait_for_the_model(
+    admin: AsyncClient, runtime: Runtime
+) -> None:
+    """The re-check used to hold the alert's row lock while the model thought (up to 60 s)."""
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-busy")
+    picker = Gated(_picker())
+    checking = asyncio.create_task(check_pending(runtime.session, picker, runtime.events))
+    try:
+        await asyncio.wait_for(picker.asked.wait(), timeout=2)
+
+        verdict = await asyncio.wait_for(
+            admin.put("/alerts/demo/1.0-busy/verdict", json={"verdict": "suspicious"}), 1
+        )
+        await asyncio.wait_for(_summarised(runtime, "1.0-busy"), 1)
+    finally:
+        picker.release.set()
+        await checking
+
+    assert verdict.status_code == 200
+
+
+async def test_a_summary_that_changes_while_the_model_thinks_voids_its_answer(
+    admin: AsyncClient, runtime: Runtime
+) -> None:
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-moved")
+    picker = Gated(_picker())
+    checking = asyncio.create_task(check_pending(runtime.session, picker, runtime.events))
+    await asyncio.wait_for(picker.asked.wait(), timeout=2)
+    await _summarised(runtime, "1.0-moved", BROWSING)
+    picker.release.set()
+    await checking
+
+    assert (await _alert(admin, "1.0-moved"))["rule_level"] is None, "it described the old one"
+    picker.release.set()
+    assert await check_pending(runtime.session, picker, runtime.events) == 1
+    assert (await _alert(admin, "1.0-moved"))["rule_level"] == 0
+
+
+async def test_a_new_summary_more_than_a_day_later_is_checked_again(
+    admin: AsyncClient, runtime: Runtime
+) -> None:
+    await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
+    await _summarised(runtime, "1.0-old")
+    await check_pending(runtime.session, _picker(), runtime.events)
+    await _set(
+        runtime,
+        "1.0-old",
+        "summarised_at = now() - interval '2 days', summary_changed_at = now() - interval '2 days'",
+    )
+
+    await _summarised(runtime, "1.0-old", BROWSING)
+
+    assert await check_pending(runtime.session, _picker(), runtime.events) == 1
+    assert (await _alert(admin, "1.0-old"))["rule_level"] == 0
 
 
 async def test_two_instances_never_check_the_same_alert_twice(

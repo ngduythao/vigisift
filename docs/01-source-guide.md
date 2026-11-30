@@ -97,11 +97,15 @@ trying to keep order, every merge is written so that **order doesn't matter**:
 |---|---|
 | `severity` | once `alert`, stays `alert` |
 | `objects`, `zones` | union of the two sets |
-| `started_at` / `ended_at` | exact times beat approximate ones; of the same kind, the widest span |
+| `started_at` | exact beats approximate; of the same kind, the earliest |
+| `ended_at` | none < approximate < exact, its own flag `end_approximate`; of the same kind, the latest |
 | summary | travels whole, never mixing one's title with another's scene |
 
 `test_every_arrival_order_ends_in_the_same_alert` runs **all 24 orders** of the four
-messages and demands the same row. Tried breaking it: changing the "exact beats approximate" rule
+messages and demands the same row. The end has its own flag because the exact `new` message
+carries no end: with one flag for both times, a lost `end` message left `ended_at` empty for
+good, since the summary's approximate end always lost to the exact row. Its 6 orders without
+the `end` message have a test too. Tried breaking it: changing the "exact beats approximate" rule
 turns this test **red** right away.
 
 The test also caught a real fault while being written: three duplicates of **a new review** arriving
@@ -131,6 +135,28 @@ The test written for this change found an older bug: several instances starting 
 empty database failed with a duplicate key, because `CREATE TABLE IF NOT EXISTS` isn't safe to
 run concurrently. `apply_schema` now takes an advisory lock first. Without it, the test failed 3
 runs out of 3.
+
+A full audit found the other half: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an exclusive
+lock **before** it finds the column already there. Behind any long transaction it waited, and
+every query on `camera_alerts` queued behind it, so one instance starting froze the others. Now
+`schema_state` keeps the sha of `schema.sql`: an unchanged schema runs nothing, and a changed one
+gives up on a lock after 5 seconds (the start fails and the container restarts) instead of
+freezing everyone.
+
+## The re-check holds no lock while the model thinks
+
+The rule re-check asks a local model, which can take up to a minute. It used to hold the alert's
+row lock (`FOR UPDATE`) all that time, and an operator's verdict on that alert, which needs a
+key-share lock for its foreign key, hung until the model answered, right when operators open
+the newest alerts. Now an alert is **claimed** in its own short transaction: `rule_next_try_at`
+moves past the model's timeout (a lease, so another instance skips it), and the lock is gone
+before the model is asked. The result is saved only if `summary_changed_at` is still the one the
+model saw; a summary that changed meanwhile has already queued the alert again.
+
+A failing alert is put off (1, 2, 4, 8, then 15 minutes) and given up after 8 tries, so one
+prompt that always times out neither blocks the alerts behind it nor keeps the model busy.
+`summary_changed_at` is also the queue's clock: a re-summary days later is checked again,
+where the old window, counted from the FIRST summary, silently skipped it.
 
 ---
 

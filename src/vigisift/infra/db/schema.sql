@@ -156,9 +156,24 @@ ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS rule_level SMALLINT NULL
 ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS rule_match TEXT NULL;
 ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS rule_sha TEXT NULL;
 ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS rule_checked_at TIMESTAMPTZ NULL;
--- The re-check queue: only alerts that have a summary and no re-check yet.
-CREATE INDEX IF NOT EXISTS camera_alerts_rule_pending
-    ON camera_alerts (summarised_at) WHERE rule_checked_at IS NULL AND summarised_at IS NOT NULL;
+-- The re-check queue (features/rules/check.py). `summary_changed_at`: when the summary to
+-- check last arrived or changed (`summarised_at` keeps the FIRST arrival, for the summary
+-- delay). An alert is claimed with a lease (`rule_next_try_at`) instead of a row lock held
+-- while the model thinks, and a failing one is put off and, after a few tries, given up.
+ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS summary_changed_at TIMESTAMPTZ NULL;
+ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS rule_attempts SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS rule_next_try_at TIMESTAMPTZ NULL;
+UPDATE camera_alerts SET summary_changed_at = summarised_at
+    WHERE summary_changed_at IS NULL AND summarised_at IS NOT NULL;
+DROP INDEX IF EXISTS camera_alerts_rule_pending;
+CREATE INDEX IF NOT EXISTS camera_alerts_rule_due ON camera_alerts (summary_changed_at)
+    WHERE rule_checked_at IS NULL AND summary_changed_at IS NOT NULL;
+-- Whether `ended_at` is Frigate's widened end (NULL while there is no end). The end has its
+-- own flag because the exact `end` message can be lost while the summary's approximate end
+-- arrives; `times_approximate` then covers the start alone.
+ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS end_approximate BOOLEAN NULL;
+UPDATE camera_alerts SET end_approximate = times_approximate
+    WHERE end_approximate IS NULL AND ended_at IS NOT NULL;
 -- The effective suspicion level: the higher of Frigate's level and the rule re-check's.
 -- Postgres computes it, so the queue order, the filters, the metrics and the screens agree.
 ALTER TABLE camera_alerts ADD COLUMN IF NOT EXISTS level SMALLINT
@@ -174,7 +189,7 @@ SELECT a.site_id, a.review_id, a.camera, a.severity, a.objects, a.zones, a.start
        a.ended_at, a.times_approximate, a.threat_level, a.title, a.summary, a.scene,
        a.confidence, a.other_concerns, a.observations, a.rule_level, a.rule_match, a.level,
        a.first_seen_at, a.updated_at, a.summarised_at, s.ui_url,
-       v.verdict, v.decided_at AS verdict_at, o.username AS verdict_by
+       v.verdict, v.decided_at AS verdict_at, o.username AS verdict_by, a.end_approximate
 FROM camera_alerts a
 JOIN sites s ON s.id = a.site_id
 LEFT JOIN LATERAL (

@@ -95,17 +95,22 @@ class Reconciler:
         before = now
         while True:
             page = await self._frigate.reviews(site, after=cursor, before=before, limit=PAGE_SIZE)
-            updates = self._parse(site.id, page)
-            changed += await self._apply(updates)
+            changed += await self._apply(self._parse(site.id, page))
             seen += len(page)
             if len(page) < PAGE_SIZE:
                 break
             # Next page: reviews starting before this page's oldest review
-            # (Frigate sorts latest start first, filtering `start_time < before`).
-            oldest = min((u.started_at.timestamp() for u in updates), default=before)
+            # (Frigate sorts latest start first, filtering `start_time < before`). Taken from
+            # the raw rows, not the parsed ones: a page of reviews that all fail validation
+            # still says where the next page starts.
+            oldest = min(
+                (t for t in (_start_time(raw) for raw in page) if t is not None), default=before
+            )
             if oldest >= before:
+                # Reviews older than this were never read: keep the mark, so the next pass
+                # reads this window again instead of skipping it for good.
                 log.warning("reconcile %s: can't paginate further, stopping at %s", site.id, before)
-                break
+                return SiteResult(site.id, seen, changed)
             before = oldest
         # Move the mark only after reading everything: after an error, retry from the old mark.
         async with self._session() as session:
@@ -132,3 +137,8 @@ class Reconciler:
             async with alert_writer(self._session, self._events) as writer:
                 changed += await writer.record(update)
         return changed
+
+
+def _start_time(raw: dict[str, Any]) -> float | None:
+    value = raw.get("start_time")
+    return float(value) if isinstance(value, int | float) and 0 < value < 4_102_444_800 else None
