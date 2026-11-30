@@ -688,8 +688,12 @@ function boxesAt(data, t) {
     if (frames[mid].t <= t) lo = mid; else hi = mid - 1;
   }
   const now = frames[lo], next = frames[lo + 1];
-  if (!next || next.t - now.t > data.step * 3) return t - now.t <= data.step * 1.5 ? now.boxes : [];
-  const k = Math.min(Math.max((t - now.t) / (next.t - now.t), 0), 1);
+  if (!next) return t - now.t <= data.step * 1.5 ? now.boxes : [];
+  const gap = next.t - now.t;
+  // A slow camera (a few frames a second) still slides; across a gap in the recording the
+  // last boxes stay up for half of it rather than drifting through footage that isn't there.
+  if (gap > 1) return t - now.t <= gap / 2 ? now.boxes : [];
+  const k = Math.min(Math.max((t - now.t) / gap, 0), 1);
   const later = new Map(next.boxes.map((b) => [b[0], b]));
   return now.boxes.map((b) => {
     const n = later.get(b[0]);
@@ -743,7 +747,8 @@ function clipColumn(a) {
   const src = `/alerts/${encodeURIComponent(a.site_id)}/${encodeURIComponent(a.review_id)}/clip`;
   const column = document.createElement("div"); column.className = "clip-column";
   const box = document.createElement("div"); box.className = "clip";
-  let controller, timer, objectUrl, overlay;
+  const base = src.slice(0, -"/clip".length);
+  let controller, timer, objectUrl, overlay, toggle;
   const tools = document.createElement("div"); tools.className = "clip-tools";
 
   const show = (message, retry) => {
@@ -756,10 +761,6 @@ function clipColumn(a) {
     controller = new AbortController();
     const { signal } = controller;
     box.replaceChildren(text("p", "Loading clip…"));
-    // Boxes are extra: without them (no detector set, or it failed) the clip plays alone.
-    const boxes = api(`${src.slice(0, -"/clip".length)}/boxes`, { signal })
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null);
     try {
       const response = await api(src, { signal });
       if (!response.ok) { show(CLIP_MESSAGES[response.status] ?? "Couldn't load this clip.", response.status !== 404); return; }
@@ -770,31 +771,59 @@ function clipColumn(a) {
       objectUrl = URL.createObjectURL(blob);
       const video = Object.assign(document.createElement("video"), { controls: true, playsInline: true, src: objectUrl });
       video.setAttribute("aria-label", `Clip: ${titleOf(a)}`);
-      video.onerror = () => show("This clip can't be played in this browser.", false);
+      video.onerror = () => {
+        overlay?.stop(); overlay = null; toggle?.remove();
+        show("This clip can't be played in this browser.", false);
+      };
       box.replaceChildren(video);
-      const data = await boxes;
-      if (data && !signal.aborted) showBoxes(video, data);
+      // Asked for once the clip is here: both pull the clip from the site's Frigate, and the
+      // one the operator is waiting for goes first.
+      offerBoxes(video, signal);
     } catch (error) {
       if (error.name !== "AbortError" && error.message !== "not_authenticated") show("Couldn't load this clip.", true);
     }
   }
 
-  function showBoxes(video, data) {
-    overlay = drawBoxes(video, box, data);
-    const toggle = text("button", "");
+  // Boxes are extra: without them (no detector set, the detector busy, or a failure) the
+  // clip plays alone. Turned off, they aren't even worked out.
+  async function fetchBoxes(signal) {
+    try {
+      const response = await api(`${base}/boxes`, { signal });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function offerBoxes(video, signal) {
+    toggle = text("button", "");
     toggle.type = "button"; toggle.className = "box-toggle";
     const set = (on) => {
-      overlay.canvas.hidden = !on;
+      if (overlay) overlay.canvas.hidden = !on;
       toggle.textContent = on ? "Hide boxes" : "Show boxes";
-      toggle.setAttribute("aria-pressed", String(on));
     };
-    toggle.onclick = () => {
-      const on = overlay.canvas.hidden;
-      set(on);
+    const draw = async () => {
+      const data = await fetchBoxes(signal);
+      if (signal.aborted || !data) return false;
+      overlay = drawBoxes(video, box, data);
+      return true;
+    };
+    toggle.onclick = async () => {
+      const on = !overlay || overlay.canvas.hidden;
       remember(BOXES_KEY, on ? null : "off");
+      if (on && !overlay) {
+        toggle.disabled = true; toggle.textContent = "Loading boxes…";
+        if (!(await draw())) { toggle.textContent = "No boxes for this clip"; return; }
+        toggle.disabled = false;
+      }
+      set(on);
     };
-    set(remembered(BOXES_KEY) !== "off");
-    tools.prepend(toggle);
+    if (remembered(BOXES_KEY) === "off") {
+      set(false);
+      tools.prepend(toggle);
+    } else {
+      draw().then((drawn) => { if (drawn) { set(true); tools.prepend(toggle); } });
+    }
   }
 
   // Wait a moment so holding J or K doesn't ask Frigate for every alert passed on the way.

@@ -165,3 +165,6 @@ class FakeClipBoxer:
             raise ClipUnreadableError("InvalidDataError")
         person = TrackedBox(1, "person", 0.9, (0.25, 0.1, 0.5, 0.8))
         return ClipBoxes(640, 480, 0.1, (FrameBoxes(0.0, (person,)), FrameBoxes(0.1, (person,))))
+
+    def close(self) -> None:
+        pass

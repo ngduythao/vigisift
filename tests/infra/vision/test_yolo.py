@@ -12,9 +12,11 @@ from vigisift.infra.vision.yolo import YoloClipBoxer, detections_from_output, fr
 from vigisift.ports.vision import ClipUnreadableError
 
 MODEL = ROOT / "deploy" / "frigate" / "config" / "model_cache" / "yolov9-t-320.onnx"
+# A staged clip with two people in view, recorded for the demo (samples/ isn't committed).
+DEMO_CLIP = ROOT / "samples" / "demo" / "data" / "clips" / "1793937419.146169-6cn704.mp4"
 
 
-def _clip(seconds: float = 1.0, fps: int = 25) -> bytes:
+def _clip(seconds: float = 1.0, fps: int = 25, start_frame: int = 0) -> bytes:
     buffer = io.BytesIO()
     with av.open(buffer, mode="w", format="mp4") as container:
         stream = container.add_stream("mpeg4", rate=fps)
@@ -23,7 +25,7 @@ def _clip(seconds: float = 1.0, fps: int = 25) -> bytes:
         for i in range(int(seconds * fps)):
             image = np.full((48, 64, 3), i * 5 % 255, dtype=np.uint8)
             frame = av.VideoFrame.from_ndarray(image, format="rgb24")
-            frame.pts = i
+            frame.pts = start_frame + i
             container.mux(stream.encode(frame))
         container.mux(stream.encode())
     return buffer.getvalue()
@@ -73,17 +75,39 @@ def test_only_people_and_bags_and_only_confident_ones() -> None:
     assert [d.label for d in found] == ["handbag"]
 
 
-def test_frames_are_taken_every_step_and_timed_from_the_first() -> None:
-    times = [t for t, _ in frames(_clip(seconds=1, fps=25), step=0.1)]
+def test_frames_are_taken_every_step() -> None:
+    times = [f.t for f in frames(_clip(seconds=1, fps=25), step=0.1, size=320)]
 
     assert len(times) == 10
     assert times[0] == 0
     assert all(0.079 < b - a < 0.121 for a, b in pairwise(times))
 
 
+def test_frame_times_are_the_players_times() -> None:
+    """A video starting after 0 (audio first, a keyframe cut) plays from there in the
+    browser too: boxes timed from the first frame would run ahead of the people."""
+    first = next(frames(_clip(seconds=1, fps=25, start_frame=12), step=0.1, size=320))
+
+    assert first.t == pytest.approx(12 / 25)
+
+
+def test_frames_are_shrunk_to_fit_the_model() -> None:
+    frame = next(frames(_clip(), step=0.1, size=32))
+
+    assert (frame.width, frame.height) == (64, 48)
+    assert frame.rgb.shape == (24, 32, 3)
+    assert frame.scale == 0.5
+
+
+def test_a_long_clip_is_cut_at_max_seconds() -> None:
+    times = [f.t for f in frames(_clip(seconds=2), step=0.1, size=320, max_seconds=1)]
+
+    assert max(times) <= 1.0 + 1e-6
+
+
 def test_something_that_is_not_a_video_says_so() -> None:
     with pytest.raises(ClipUnreadableError):
-        list(frames(b"not a video", step=0.1))
+        list(frames(b"not a video", step=0.1, size=320))
 
 
 @pytest.mark.skipif(not MODEL.exists(), reason="the YOLOv9-t model isn't committed (README)")
@@ -92,3 +116,15 @@ def test_the_real_model_runs_over_a_clip() -> None:
 
     assert (clip.width, clip.height) == (64, 48)
     assert len(clip.frames) == 10
+
+
+@pytest.mark.skipif(
+    not (MODEL.exists() and DEMO_CLIP.exists()), reason="needs the model and the demo clips"
+)
+def test_the_real_model_finds_the_people_in_a_demo_clip() -> None:
+    """Catches a wrong colour order, scaling or output layout, which flat frames can't."""
+    clip = YoloClipBoxer(Path(MODEL)).boxes_sync(DEMO_CLIP.read_bytes())
+
+    people = [b for frame in clip.frames for b in frame.boxes if b.label == "person"]
+    assert len(people) > len(clip.frames) / 2
+    assert all(0 <= b.box[0] <= 1 and 0 < b.box[2] <= 1 for b in people)

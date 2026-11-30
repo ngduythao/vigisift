@@ -106,6 +106,8 @@ def create_app(
             await runtime.frigate.aclose()
             if runtime.rule_picker is not None:
                 await runtime.rule_picker.aclose()
+            if runtime.clip_boxer is not None:
+                runtime.clip_boxer.close()
             await redis.aclose()
             await engine.dispose()
 

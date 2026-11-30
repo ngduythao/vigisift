@@ -4,6 +4,7 @@ The API and the MCP server both build adapters here, so the two entry points can
 drift apart in configuration. Features don't import this file; only app.py and mcp_server.py do.
 """
 
+import logging
 from functools import partial
 
 import anthropic
@@ -32,6 +33,8 @@ from vigisift.ports.messaging import MqttClient
 from vigisift.ports.rule_check import IndicatorPicker
 from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime, SessionScope
+
+log = logging.getLogger(__name__)
 
 
 def build_redis(settings: Settings) -> Redis:
@@ -93,7 +96,12 @@ def build_clip_boxer(settings: Settings) -> ClipBoxer | None:
     # draws boxes.
     from vigisift.infra.vision.yolo import YoloClipBoxer
 
-    return YoloClipBoxer(settings.box_model_path, fps=settings.box_fps)
+    try:
+        return YoloClipBoxer(settings.box_model_path, fps=settings.box_fps)
+    except Exception:
+        # Boxes are an extra: a missing or broken model file mustn't keep the console down.
+        log.exception("boxes off: can't load the detector model %s", settings.box_model_path)
+        return None
 
 
 def build_runtime(

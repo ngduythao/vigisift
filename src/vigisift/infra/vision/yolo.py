@@ -8,8 +8,9 @@ frame, so what is drawn can differ a little from what Frigate saw live.
 import asyncio
 import io
 import os
-import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 # ONNX Runtime sends usage telemetry to Microsoft unless this is set before it loads (the
@@ -35,17 +36,30 @@ NMS_IOU = 0.45
 _PAD = 114  # the grey YOLO is trained to see as "no image" around a letterboxed frame
 
 
-def _letterbox(rgb: np.ndarray, size: int) -> tuple[np.ndarray, float, int, int]:
-    """Shrink the frame to fit `size`, padding the rest, so people keep their shape."""
-    height, width = rgb.shape[:2]
+@dataclass(frozen=True)
+class Frame:
+    """A frame shrunk to fit the model, with what's needed to map boxes back onto it."""
+
+    t: float
+    rgb: np.ndarray
+    width: int
+    height: int
+    scale: float
+
+
+def fit(width: int, height: int, size: int) -> tuple[int, int, float]:
+    """The size a frame shrinks to so its longer side fits `size`, keeping people's shape."""
     scale = min(size / width, size / height)
-    new_w, new_h = round(width * scale), round(height * scale)
-    rows = np.minimum((np.arange(new_h) / scale).astype(int), height - 1)
-    cols = np.minimum((np.arange(new_w) / scale).astype(int), width - 1)
+    return max(round(width * scale), 1), max(round(height * scale), 1), scale
+
+
+def pad(rgb: np.ndarray, size: int) -> tuple[np.ndarray, int, int]:
+    """Centre the shrunk frame on a `size` square of grey."""
+    height, width = rgb.shape[:2]
     canvas = np.full((size, size, 3), _PAD, dtype=np.uint8)
-    left, top = (size - new_w) // 2, (size - new_h) // 2
-    canvas[top : top + new_h, left : left + new_w] = rgb[rows][:, cols]
-    return canvas, scale, left, top
+    left, top = (size - width) // 2, (size - height) // 2
+    canvas[top : top + height, left : left + width] = rgb
+    return canvas, left, top
 
 
 def _nms(boxes: np.ndarray, scores: np.ndarray, threshold: float) -> list[int]:
@@ -79,7 +93,8 @@ def detections_from_output(
             continue
         cx, cy, w, h = rows[mask, :4].T
         boxes = np.stack(
-            [(cx - w / 2 - left) / scale, (cy - h / 2 - top) / scale, w / scale, h / scale], axis=1
+            [(cx - w / 2 - left) / scale, (cy - h / 2 - top) / scale, w / scale, h / scale],
+            axis=1,
         )
         for i in _nms(boxes, scores[mask], NMS_IOU):
             x, y, bw, bh = (float(v) for v in boxes[i])
@@ -96,31 +111,56 @@ def detections_from_output(
     return found
 
 
-def frames(clip: bytes, step: float) -> Iterator[tuple[float, np.ndarray]]:
-    """About one frame every `step` seconds, timed from the first frame."""
+def frames(
+    clip: bytes, step: float, size: int, *, threads: int = 2, max_seconds: float = 600
+) -> Iterator[Frame]:
+    """About one frame every `step` seconds, shrunk to fit a `size` square.
+
+    Times are the frame's own presentation time, the same clock as the browser's
+    `video.currentTime`, so a clip whose video starts after 0 (audio first, a cut on a
+    keyframe) still lines up. Frames past `max_seconds` of video are left out.
+    """
     try:
         with av.open(io.BytesIO(clip), mode="r") as container:
             stream = container.streams.video[0]
             stream.thread_type = "AUTO"
-            start: float | None = None
+            # By default the decoder takes every core; the api needs them for requests.
+            stream.codec_context.thread_count = threads
+            first: float | None = None
             due = 0.0
             for frame in container.decode(stream):
                 if frame.time is None:
                     continue
-                start = frame.time if start is None else start
-                t = frame.time - start
-                if t + 1e-6 >= due:
-                    # On a fixed beat, not `t + step`: at 25 fps that would keep a frame
-                    # every 0.12 s instead of every 0.1.
-                    while due <= t + 1e-6:
-                        due += step
-                    yield t, frame.to_ndarray(format="rgb24")
+                t = max(frame.time, 0.0)
+                first = t if first is None else first
+                if t - first > max_seconds:
+                    return
+                if t + 1e-6 < due:
+                    continue
+                # On a fixed beat, not `t + step`: at 25 fps that would keep a frame
+                # every 0.12 s instead of every 0.1.
+                while due <= t + 1e-6:
+                    due += step
+                width, height, scale = fit(frame.width, frame.height, size)
+                # Shrunk by the decoder's scaler (area averaging): cheaper than converting
+                # a 4K frame to RGB first, and without the jagged edges of skipping pixels.
+                small = frame.reformat(
+                    width=width, height=height, format="rgb24", interpolation="AREA"
+                )
+                yield Frame(t, small.to_ndarray(), frame.width, frame.height, scale)
     except (av.error.FFmpegError, IndexError) as error:
         raise ClipUnreadableError(type(error).__name__) from error
 
 
 class YoloClipBoxer:
-    def __init__(self, model_path: str | Path, *, fps: float = 10, threads: int = 2) -> None:
+    def __init__(
+        self,
+        model_path: str | Path,
+        *,
+        fps: float = 10,
+        threads: int = 2,
+        max_seconds: float = 600,
+    ) -> None:
         options = ort.SessionOptions()
         # The api serves requests on the same CPU: leave it most of the cores.
         options.intra_op_num_threads = threads
@@ -131,27 +171,35 @@ class YoloClipBoxer:
         self._input = model_input.name
         self._size = int(model_input.shape[2])
         self._step = 1 / fps
-        # One clip at a time: two operators opening alerts at once queue instead of each
-        # getting half the CPU (and the api staying slow twice as long).
-        self._lock = threading.Lock()
+        self._threads = threads
+        self._max_seconds = max_seconds
+        # One clip at a time on its own thread, not asyncio's shared pool: that pool also
+        # resolves host names and checks passwords at sign-in, which must not wait behind
+        # a queue of clips.
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="boxes")
 
-    def detect(self, rgb: np.ndarray) -> list[Detection]:
-        height, width = rgb.shape[:2]
-        canvas, scale, left, top = _letterbox(rgb, self._size)
-        tensor = (canvas.transpose(2, 0, 1)[None].astype(np.float32)) / 255
+    def detect(self, frame: Frame) -> list[Detection]:
+        canvas, left, top = pad(frame.rgb, self._size)
+        tensor = canvas.transpose(2, 0, 1)[None].astype(np.float32) / 255
         (output,) = self._session.run(None, {self._input: tensor})
-        return detections_from_output(output[0], width, height, scale, left, top)
+        return detections_from_output(output[0], frame.width, frame.height, frame.scale, left, top)
 
     def boxes_sync(self, clip: bytes) -> ClipBoxes:
-        with self._lock:
-            size = (0, 0)
-            analysed: list[tuple[float, list[Detection]]] = []
-            for t, rgb in frames(clip, self._step):
-                size = (rgb.shape[1], rgb.shape[0])
-                analysed.append((t, self.detect(rgb)))
+        size = (0, 0)
+        analysed: list[tuple[float, list[Detection]]] = []
+        for frame in frames(
+            clip, self._step, self._size, threads=self._threads, max_seconds=self._max_seconds
+        ):
+            size = (frame.width, frame.height)
+            analysed.append((frame.t, self.detect(frame)))
         if not analysed:
             raise ClipUnreadableError("no frames")
         return track_clip(*size, self._step, analysed)
 
     async def boxes(self, clip: bytes) -> ClipBoxes:
-        return await asyncio.to_thread(self.boxes_sync, clip)
+        return await asyncio.get_running_loop().run_in_executor(
+            self._executor, self.boxes_sync, clip
+        )
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)

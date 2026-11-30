@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     box_model_path: str | None = None
     # Frames analysed per second of clip: 10 keeps a walking person's box on them.
     box_fps: float = Field(default=10, gt=0, le=30)
+    # A clip is held in memory while its boxes are worked out: bigger ones play without boxes.
+    box_max_clip_mb: int = Field(default=100, gt=0)
     # Frigate keeps alert clips 7 days (record.alerts.retain in the template): boxes for a clip
     # that's gone are never asked for again.
     box_cache_ttl_sec: int = Field(default=7 * 24 * 3600, gt=0)

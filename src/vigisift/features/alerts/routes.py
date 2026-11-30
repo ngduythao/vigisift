@@ -102,14 +102,17 @@ async def clip(site_id: str, review_id: str, runtime: RuntimeDep) -> StreamingRe
 async def boxes(site_id: str, review_id: str, runtime: RuntimeDep) -> Response:
     """Where each person and bag is in the alert's clip, frame by frame, for the console to draw.
 
-    404 `boxes_off` when no detector model is set: the console then plays the clip alone.
+    404 `boxes_off` when no detector model is set, 404 `clip_too_large` past BOX_MAX_CLIP_MB,
+    503 `boxes_busy` when clips are already queued for the detector: the console then plays
+    the clip alone.
     """
     if runtime.clip_boxer is None:
         raise HTTPException(status_code=404, detail="boxes_off")
     async with runtime.session() as session:
         site = await repository.clip_source(session, site_id, review_id)
+        final = site is not None and await repository.clip_is_final(session, site_id, review_id)
     if site is None:
         raise HTTPException(status_code=404, detail="alert_not_found")
-    text = await clip_boxes(runtime, runtime.clip_boxer, site, review_id)
+    text = await clip_boxes(runtime, runtime.clip_boxer, site, review_id, final=final)
     # Where people stood in CCTV footage: not for a shared workstation's cache either.
     return Response(text, media_type="application/json", headers={"Cache-Control": "no-store"})

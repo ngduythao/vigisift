@@ -128,8 +128,10 @@ Boxes over clips (optional). The console can draw a box around each person and b
 alert's clip plays, labelled with a track number and the detector's confidence, so an operator
 sees what the detector saw. Frigate keeps a box for only a few moments of each object, so
 VigiSift runs YOLOv9-t over the clip again, 10 frames a second, the first time someone opens
-the alert (about a second of CPU per 17 seconds of clip on an M4 Pro), then caches the result
-for 7 days. The boxes come from the same model as Frigate's detector on a Mac, but from a second
+the alert (about 1.3 seconds, 3 CPU-seconds, per 17 seconds of clip on an M4 Pro), then caches
+the result for 7 days once the alert has ended. Clips are worked out one at a time on their own
+thread; with 4 already waiting, or over `BOX_MAX_CLIP_MB` (100), a clip plays without boxes, and
+only its first 10 minutes get them. The boxes come from the same model as Frigate's detector on a Mac, but from a second
 pass, so they can differ a little from what Frigate saw live. ONNX Runtime and the video decoder
 add about 315 MB to the api image; ONNX Runtime's usage telemetry is switched off.
 
@@ -138,7 +140,9 @@ add about 315 MB to the api image; ONNX Runtime's usage telemetry is switched of
 2. Set `BOX_MODEL_PATH=/models/yolov9-t-320.onnx` (or the file's path when running outside
    Docker) and restart the api. Unset, clips play without boxes.
 
-Operators can hide the boxes under the clip; the choice is remembered in that browser.
+Operators can hide the boxes under the clip; the choice is remembered in that browser, and while
+they're hidden none are worked out. The player's own full-screen button shows the video without
+them.
 
 Add a real site: `uv run python scripts/register_site.py <id> "<name>" --ui-url ... --api-url ...`
 prints the Frigate MQTT settings and the Mosquitto ACL block to add. For a site reached over
