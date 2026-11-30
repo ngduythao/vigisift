@@ -44,6 +44,11 @@ def on_command(c: paho.Client, _u: object, message: paho.MQTTMessage) -> None:
     global state
     command = json.loads(message.payload.decode())
     command_id = command["command_id"]
+    # A command that arrives after its deadline (the broker was down, say) was already reported
+    # missed in the console: carrying it out now would surprise whoever is there.
+    if time.time() > command.get("expires_at", float("inf")):
+        print(f"  ← command {command_id[:8]} expired, ignored")
+        return
     # QoS 1 can deliver the same command again. If already done, only ack again, without
     # doing it twice.
     if command_id not in seen_commands:

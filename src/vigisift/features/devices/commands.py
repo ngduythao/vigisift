@@ -24,6 +24,11 @@ class CommandNotFoundError(Exception):
     pass
 
 
+class BrokerUnavailableError(Exception):
+    """Not connected to MQTT: a command now would only wait in a queue, and could reach the
+    device long after the console reported it missed."""
+
+
 @dataclass(frozen=True)
 class Command:
     command_id: str
@@ -51,6 +56,8 @@ class Ack(BaseModel):
 
 
 _COLUMNS = "id, device_id, action, status"
+# Seconds between a command's `expires_at` and the sweep's deadline, for the ack to travel.
+_ACK_MARGIN_SEC = 5
 _BY_KEY = text(f"SELECT {_COLUMNS} FROM commands WHERE idempotency_key = :key")
 _BY_ID = text(f"SELECT {_COLUMNS} FROM commands WHERE id = :id")
 
@@ -58,14 +65,23 @@ _BY_ID = text(f"SELECT {_COLUMNS} FROM commands WHERE id = :id")
 class CommandService:
     """A command's lifecycle: send it (QoS 1), settle on ack, expire on silence."""
 
-    def __init__(self, session: AsyncSession, mqtt: MqttClient) -> None:
+    def __init__(self, session: AsyncSession, mqtt: MqttClient, timeout_sec: int = 30) -> None:
         self._session = session
         self._mqtt = mqtt
+        self._timeout_sec = timeout_sec
 
     async def send(self, device_id: str, action: DeviceState, idempotency_key: str) -> Command:
+        """Record the command, COMMIT, then publish it.
+
+        Committed first because the device can ack within milliseconds, and the ack handler
+        runs in another transaction: a row it can't see yet would leave the command PENDING
+        until the sweep calls it TIMED_OUT, although the device carried it out.
+        """
         existing = await self._find(_BY_KEY, {"key": idempotency_key})
         if existing is not None:
             return existing
+        if not self._mqtt.is_connected():
+            raise BrokerUnavailableError
 
         state = await repository.lock_state(self._session, device_id)
         if state is None:
@@ -74,14 +90,22 @@ class CommandService:
 
         command_id = str(uuid4())
         try:
-            await self._session.execute(
-                text(
-                    "INSERT INTO commands (id, device_id, idempotency_key, action, created_at)"
-                    " VALUES (:id, :device, :key, :action, now())"
-                ),
-                {"id": command_id, "device": device_id, "key": idempotency_key, "action": action},
-            )
-            await self._session.flush()
+            created_at = (
+                await self._session.execute(
+                    text(
+                        "INSERT INTO commands"
+                        " (id, device_id, idempotency_key, action, created_at)"
+                        " VALUES (:id, :device, :key, :action, now()) RETURNING created_at"
+                    ),
+                    {
+                        "id": command_id,
+                        "device": device_id,
+                        "key": idempotency_key,
+                        "action": action,
+                    },
+                )
+            ).scalar_one()
+            await self._session.commit()
         except IntegrityError:
             # Two requests with the same key at the same moment: the DB's UNIQUE constraint
             # is the referee, and the loser reads back the winner's record.
@@ -95,9 +119,15 @@ class CommandService:
         # can deliver twice, so the payload carries command_id for the device to skip the
         # second. QoS 2 (exactly once) costs more and still says nothing about whether
         # the device CARRIED OUT the command; that's the ack's job.
+        # `expires_at`: a device must not act on a command that arrives after the console
+        # gave up on it (a broker that was down, a queue), a few seconds before the sweep
+        # so the ack still makes it.
+        expires_at = created_at.timestamp() + max(self._timeout_sec - _ACK_MARGIN_SEC, 1)
         self._mqtt.publish(
             command_topic(device_id),
-            json.dumps({"command_id": command_id, "action": action.value}),
+            json.dumps(
+                {"command_id": command_id, "action": action.value, "expires_at": int(expires_at)}
+            ),
             qos=1,
         )
         return Command(command_id, device_id, action, CommandStatus.PENDING)

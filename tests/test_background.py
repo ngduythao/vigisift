@@ -64,3 +64,20 @@ async def test_a_job_can_wait_before_its_first_run() -> None:
     await background.stop([task])
 
     assert runs == 0
+
+
+async def test_stopping_a_task_that_already_failed_does_not_raise(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Shutdown must still close the database and the broker after a task died."""
+
+    async def dies() -> None:
+        raise ConnectionError("gone")
+
+    task = asyncio.create_task(dies(), name="listener")
+    await asyncio.sleep(0)
+
+    with caplog.at_level(logging.ERROR):
+        await background.stop([task])
+
+    assert "listener" in caplog.text

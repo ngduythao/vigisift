@@ -7,7 +7,6 @@ one bad pass (a flaky database, a site offline) must not stop the job for good.
 """
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -41,7 +40,13 @@ def start(jobs: Iterable[Job]) -> list[asyncio.Task[None]]:
 
 
 async def stop(tasks: Iterable[asyncio.Task[None]]) -> None:
+    """Cancel and await every task. One that already failed is logged, not re-raised: the
+    rest of shutdown (closing connections) must still run."""
     for task in tasks:
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        try:
             await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            log.exception("background task %s had failed", task.get_name())

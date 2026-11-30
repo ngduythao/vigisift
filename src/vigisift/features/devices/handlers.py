@@ -14,9 +14,11 @@ async def on_status(runtime: Runtime, topic: str, raw: str) -> None:
     except (topics.InvalidTopicError, InvalidStatusError):
         return
 
-    await (runtime.presence.touch(device_id) if online else runtime.presence.forget(device_id))
     async with runtime.session() as session:
         changed = await apply_status(session, device_id, online)
+    # Presence after the database, as telemetry does: when a status and a telemetry message
+    # race, whichever commits last also updates presence last, so the two agree.
+    await (runtime.presence.touch(device_id) if online else runtime.presence.forget(device_id))
     if changed is not None:
         await runtime.events.publish(
             {"type": EventType.PRESENCE, "device_id": device_id, "state": changed}

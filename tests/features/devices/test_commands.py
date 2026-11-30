@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 
 import pytest
@@ -8,6 +9,8 @@ from sqlalchemy import text
 
 from tests.fakes.ports import FakeMqttClient
 from vigisift.config import Settings
+from vigisift.domain.device import CommandStatus, DeviceState
+from vigisift.features.devices.commands import Ack, CommandService
 from vigisift.features.devices.handlers import expire_commands
 from vigisift.infra.db.database import create_engine
 from vigisift.runtime import Runtime
@@ -124,3 +127,74 @@ async def test_an_unknown_command_is_404(client: AsyncClient) -> None:
     response = await client.get("/commands/00000000-0000-0000-0000-000000000000")
 
     assert response.status_code == 404
+
+
+async def test_a_command_is_committed_before_the_device_can_ack_it(
+    runtime: Runtime, mqtt: FakeMqttClient
+) -> None:
+    """A device can ack within milliseconds, from a handler in another transaction."""
+    acks: list[str | None] = []
+
+    async def device_acks_at_once(payload: str) -> None:
+        command_id = json.loads(payload)["command_id"]
+        async with runtime.session() as other:
+            resolved = await CommandService(other, mqtt).resolve(
+                "lamp-1", Ack(command_id=command_id, ok=True)
+            )
+        acks.append(None if resolved is None else resolved.status)
+
+    sent: list[str] = []
+    mqtt.on_publish = lambda _topic, payload: sent.append(payload)
+    async with runtime.session() as session:
+        await CommandService(session, mqtt).send("lamp-1", DeviceState.ON, "k-fast-ack")
+        # Still inside the request's transaction, as the route's would be.
+        await device_acks_at_once(sent[0])
+
+    assert acks == [CommandStatus.ACKED]
+
+
+async def test_no_command_is_recorded_while_the_broker_is_down(
+    client: AsyncClient, mqtt: FakeMqttClient
+) -> None:
+    mqtt.connected = False
+    refused = await client.post(
+        "/devices/lamp-1/commands", json={"action": "ON"}, headers={"Idempotency-Key": "k-down"}
+    )
+    mqtt.connected = True
+    retried = await client.post(
+        "/devices/lamp-1/commands", json={"action": "ON"}, headers={"Idempotency-Key": "k-down"}
+    )
+
+    assert refused.status_code == 503 and refused.json()["detail"] == "broker_unavailable"
+    assert retried.status_code == 200 and retried.json()["duplicate"] is False
+    assert len(mqtt.published) == 1
+
+
+async def test_a_resent_command_is_returned_even_while_the_broker_is_down(
+    client: AsyncClient, mqtt: FakeMqttClient, command_id: str
+) -> None:
+    mqtt.connected = False
+    again = await client.post(
+        "/devices/lamp-1/commands", json={"action": "ON"}, headers={"Idempotency-Key": "k-ack"}
+    )
+
+    assert again.status_code == 200 and again.json()["command_id"] == command_id
+
+
+async def test_a_command_says_when_it_expires(
+    client: AsyncClient, mqtt: FakeMqttClient, settings: Settings, command_id: str
+) -> None:
+    payload = json.loads(mqtt.published[-1][1])
+
+    margin = payload["expires_at"] - time.time()
+    # A few seconds before the sweep gives up, so the ack still arrives in time.
+    assert settings.command_timeout_sec - 10 < margin < settings.command_timeout_sec
+
+
+async def test_presence_states_are_not_commands(client: AsyncClient) -> None:
+    """ONLINE/OFFLINE passed the transition check and then broke a database CHECK (a 500)."""
+    response = await client.post(
+        "/devices/lamp-1/commands", json={"action": "OFFLINE"}, headers={"Idempotency-Key": "k-x"}
+    )
+
+    assert response.status_code == 422

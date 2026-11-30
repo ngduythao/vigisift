@@ -1,4 +1,4 @@
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel
@@ -13,7 +13,8 @@ router = APIRouter(tags=["devices"])
 
 
 class CommandRequest(BaseModel):
-    action: DeviceState
+    # Only what a person can ask a device to do; ONLINE and OFFLINE are presence, not commands.
+    action: Literal[DeviceState.ON, DeviceState.OFF]
 
 
 @router.get("/devices")
@@ -29,7 +30,7 @@ async def send_command(
     session: SessionDep,
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1)],
 ) -> CommandResponse:
-    service = CommandService(session, runtime.mqtt)
+    service = CommandService(session, runtime.mqtt, runtime.settings.command_timeout_sec)
     return await submit_command(service, device_id, payload.action, idempotency_key)
 
 

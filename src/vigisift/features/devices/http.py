@@ -4,7 +4,11 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 from vigisift.domain.device import CommandStatus, DeviceState, InvalidTransitionError
-from vigisift.features.devices.commands import CommandService, DeviceNotFoundError
+from vigisift.features.devices.commands import (
+    BrokerUnavailableError,
+    CommandService,
+    DeviceNotFoundError,
+)
 
 
 class CommandResponse(BaseModel):
@@ -23,6 +27,10 @@ async def submit_command(
     """Send a command, translating domain errors to HTTP."""
     try:
         command = await service.send(device_id, action, idempotency_key)
+    except BrokerUnavailableError as error:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="broker_unavailable"
+        ) from error
     except DeviceNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="device_not_found") from error
     except InvalidTransitionError as error:

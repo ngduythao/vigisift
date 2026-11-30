@@ -2,7 +2,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vigisift.domain.device import DeviceState, validate_transition
+from vigisift.domain.device import DeviceState, can_transition, validate_transition
 from vigisift.features.devices import repository
 from vigisift.ports.cache import Presence
 
@@ -27,7 +27,9 @@ def parse_status(raw: str) -> bool:
 async def apply_status(session: AsyncSession, device_id: str, online: bool) -> DeviceState | None:
     """Change state by presence; returns the new state, or None if unchanged.
 
-    `online` only lifts a device out of OFFLINE; a device that's ON stays ON.
+    `online` only lifts a device out of OFFLINE; a device that's ON stays ON. Coming back, it
+    takes the state from telemetry the device sent since it went offline: a reconnecting
+    device often reports before it announces itself, and that report was kept but not applied.
     Retained messages are resent on every subscribe, so this function must tolerate
     receiving the same status many times.
     """
@@ -36,6 +38,10 @@ async def apply_status(session: AsyncSession, device_id: str, online: bool) -> D
         return None
     target = DeviceState.ONLINE if online else DeviceState.OFFLINE
     validate_transition(current, target)
+    if online:
+        reported = await repository.state_reported_since_offline(session, device_id)
+        if reported is not None and can_transition(target, reported):
+            target = reported
     await repository.set_state(session, device_id, target)
     return target
 
