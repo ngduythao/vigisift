@@ -172,10 +172,7 @@ Running it for real, behind a TLS reverse proxy:
 | each site's Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`; `tls.enabled: true` | the template shows both; VigiSift trusts a private CA with `FRIGATE_CA_FILE` |
 | `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | the compose defaults are public; set Postgres's before the first `up` (it's read only when the data is created), or change it later with `ALTER ROLE` |
 
-compose keeps Postgres and Valkey on a network only the api joins: Frigate and MediaMTX, which
-parse camera streams, can't reach them. Every service restarts with Docker, and the api reports
-its health at `/healthz`. Any VigiSift setting in `.env` or the environment passes through to the
-api container; an empty one means the default.
+Only the api reaches Postgres and Valkey; every VigiSift setting passes through compose.
 
 Try it all on the dev stack with a private CA:
 
