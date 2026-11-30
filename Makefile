@@ -31,8 +31,10 @@ test:
 
 check: lint typecheck test
 
+# Dev over http://127.0.0.1: the session cookie can't be Secure there, or browsers and the
+# scripts (eval_alerts.py, demo_site.py) would never send it back.
 run:
-	uv run uvicorn --factory vigisift.app:create_app --reload --reload-include '*.html'
+	SESSION_COOKIE_SECURE=false uv run uvicorn --factory vigisift.app:create_app --reload --reload-include '*.html'
 
 # Don't overwrite: Frigate keeps the camera rules VigiSift pushed in this file.
 frigate-config:

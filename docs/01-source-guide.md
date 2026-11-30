@@ -12,7 +12,7 @@ VigiSift has two halves:
   detection, recording and VLM scene summaries; VigiSift gathers every site's alerts
   in one place. Why not write the camera part ourselves: see `02-open-source.md`.
 
-**About 5,000 lines of Python, 3,700 lines of tests.** Deliberately small so you can read it all.
+**About 6,500 lines of Python and 5,000 of tests.** Deliberately small so you can read it all.
 Dependencies only point inward: `domain` ← `ports` ← `features`, while `infra` implements
 `ports`; `tests/test_architecture.py` blocks wrong-way imports.
 
@@ -168,28 +168,13 @@ changes nothing, so a wide overlap does no harm.
 
 ## Staying up when MQTT or Valkey misbehaves
 
-A full audit found three ways one fault stopped the realtime side for good while HTTP kept
-answering, so nothing looked wrong:
-
-- **One bad MQTT message.** paho re-raises an exception from a callback, and that ends its
-  network thread: the process hears nothing more until a restart. `infra/mqtt/client.py` drops
-  payloads over 64 KB or not UTF-8, catches everything in `_on_message`, and sets
-  `suppress_exceptions`. Each topic then has its own bounded queue served by a few workers on
-  the event loop, so the paho thread never waits and a device flooding telemetry can't hold up
-  the acks that settle commands (a full queue drops, with a warning). Processing is
-  at-most-once: reconcile backfills alerts and the sweep settles commands.
-- **A command published before its row was committed.** A device acking within milliseconds
-  found no row, and the command ended TIMED_OUT although it ran. `CommandService.send` commits,
-  then publishes. With the broker down it refuses (503) instead of queueing, and every command
-  carries `expires_at`, so a device with a synced clock (NTP) never acts on one the console
-  already gave up on.
-- **Valkey restarting.** The event listener ended on the first error and never came back.
-  `infra/cache/events.py` now reconnects with backoff and then sends the local consoles a
-  `resync` event (anything published meanwhile was lost), and publishing is best effort: a
-  verdict already committed isn't reported as a 500.
-
-`GET /healthz` (no sign-in) answers 503 while either connection is down: point a container or
-load-balancer health check at it.
+- **A bad MQTT message** (not UTF-8, over 64 KB) is dropped: paho re-raises callback errors, which
+  used to end its thread for good. Each topic has its own bounded queue on the event loop, so a
+  telemetry flood can't delay acks.
+- **Commands are committed before they're published**, so a fast ack finds its row; with the
+  broker down they're refused, and `expires_at` stops a late delivery (devices need NTP).
+- **The Valkey listener reconnects** and sends consoles a `resync`. `GET /healthz` answers 503
+  while either connection is down.
 
 ---
 
@@ -256,8 +241,11 @@ For devices, open three windows:
 
 ```bash
 uv run python scripts/simulate_device.py lamp-1     # fake device
-curl -N http://127.0.0.1:8000/devices               # view states
-curl -X POST http://127.0.0.1:8000/devices/lamp-1/commands \
+# Sign in once into a cookie jar (the password is read, not typed into shell history).
+read -rsp 'Password: ' pw && printf '{"username":"<you>","password":"%s"}' "$pw" |
+  curl -c jar -H 'Content-Type: application/json' -d @- http://127.0.0.1:8000/auth/login
+curl -b jar http://127.0.0.1:8000/devices           # view states
+curl -b jar -X POST http://127.0.0.1:8000/devices/lamp-1/commands \
   -H 'Idempotency-Key: try-1' -H 'Content-Type: application/json' \
   -d '{"action":"ON"}'                              # send a command
 ```
@@ -272,7 +260,7 @@ scripts/fetch_samples.sh          # sample store video, sha256 checked
 ollama serve & ollama pull qwen3-vl:8b-instruct
 make demo                         # http://127.0.0.1:8000, Frigate at http://127.0.0.1:8971
 docker compose logs frigate | grep -i password   # Frigate's first admin password
-curl http://127.0.0.1:8000/alerts
+curl -b jar http://127.0.0.1:8000/alerts         # after signing in as above
 ```
 
 ---

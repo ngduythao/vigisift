@@ -4,7 +4,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from vigisift.domain.alert import AlertUpdate, review_link
+from vigisift.domain.alert import AlertUpdate, Severity, review_link
 from vigisift.ports.frigate import FrigateSite
 
 # An alert as operators see it: the `alert_list` view in schema.sql.
@@ -202,6 +202,7 @@ async def recent(
     camera: str | None = None,
     started_after: datetime | None = None,
     started_before: datetime | None = None,
+    severity: Severity | None = None,
 ) -> list[dict[str, Any]]:
     rows = await session.execute(
         text(
@@ -211,6 +212,7 @@ async def recent(
             " AND (CAST(:camera AS TEXT) IS NULL OR camera = :camera)"
             " AND (CAST(:after AS TIMESTAMPTZ) IS NULL OR started_at >= :after)"
             " AND (CAST(:before AS TIMESTAMPTZ) IS NULL OR started_at < :before)"
+            " AND (CAST(:severity AS TEXT) IS NULL OR severity = :severity)"
             " AND (CAST(:min_threat AS SMALLINT) IS NULL OR level >= :min_threat)"
             " ORDER BY started_at DESC LIMIT :limit"
         ),
@@ -220,6 +222,7 @@ async def recent(
             "camera": camera,
             "after": started_after,
             "before": started_before,
+            "severity": severity.value if severity else None,
             "min_threat": min_threat_level,
             "limit": limit,
         },
