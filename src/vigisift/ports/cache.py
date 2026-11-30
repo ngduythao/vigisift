@@ -99,3 +99,15 @@ class LoginAttempts(Protocol):
         ...
 
     async def reset(self, key: str) -> None: ...
+
+
+class BoxCache(Protocol):
+    """Boxes already worked out for a clip, as the JSON the console reads.
+
+    Finding them costs a few seconds of CPU per clip; operators open the same alert again
+    and again (and several of them may open it).
+    """
+
+    async def get(self, key: str) -> str | None: ...
+
+    async def put(self, key: str, boxes: str) -> None: ...

@@ -136,3 +136,16 @@ async def test_clips_need_a_signed_in_operator(anonymous: AsyncClient, runtime: 
     await _seed(runtime)
 
     assert (await anonymous.get("/alerts/demo/1.0-quiet/clip")).status_code == 401
+
+
+async def test_without_a_detector_model_clips_have_no_boxes(
+    client: AsyncClient, runtime: Runtime, frigate: FakeFrigateApi
+) -> None:
+    """The default install: the console plays the clip alone."""
+    await _seed(runtime)
+    frigate.clips["1.0-quiet"] = [b"video"]
+
+    response = await client.get("/alerts/demo/1.0-quiet/boxes")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "boxes_off"

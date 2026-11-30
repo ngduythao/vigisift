@@ -53,6 +53,17 @@ class Settings(BaseSettings):
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = DEFAULT_VLM_MODEL
 
+    # Boxes drawn over alert clips (infra/vision/yolo.py), from the YOLOv9-t ONNX file Frigate's
+    # detector can use too (README, "Boxes over clips"). Unset, clips play without boxes.
+    box_model_path: str | None = None
+    # Frames analysed per second of clip: 10 keeps a walking person's box on them.
+    box_fps: float = Field(default=10, gt=0, le=30)
+    # A clip is held in memory while its boxes are worked out: bigger ones play without boxes.
+    box_max_clip_mb: int = Field(default=100, gt=0)
+    # Frigate keeps alert clips 7 days (record.alerts.retain in the template): boxes for a clip
+    # that's gone are never asked for again.
+    box_cache_ttl_sec: int = Field(default=7 * 24 * 3600, gt=0)
+
     # Re-check alerts against the camera rules (features/rules/check.py), through Ollama
     # at `ollama_host`. Uses EXACTLY the model and num_ctx Frigate summarises with: the
     # same copy already loaded in Ollama, with no second model loaded.
@@ -111,7 +122,9 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=90, ge=1)
     reviewed_retention_days: int = Field(default=365, ge=1)
 
-    @field_validator("public_origin", "mqtt_ca_file", "frigate_ca_file", mode="before")
+    @field_validator(
+        "public_origin", "mqtt_ca_file", "frigate_ca_file", "box_model_path", mode="before"
+    )
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:
         # compose passes `${PUBLIC_ORIGIN:-}` as an empty string when it isn't set.
