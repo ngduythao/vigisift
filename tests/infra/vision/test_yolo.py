@@ -56,13 +56,14 @@ def test_overlapping_guesses_for_one_person_become_one_box() -> None:
     assert [d.score for d in found] == [pytest.approx(0.9)]
 
 
-def test_only_people_and_bags_and_only_confident_ones() -> None:
-    chair, unsure_person, bag = (56, 0.9), (0, 0.3), (26, 0.35)
+def test_only_people_and_bags_down_to_faint_ones() -> None:
+    """Faint boxes are kept for the tracker to continue a half-hidden person; noise isn't."""
+    chair, faint_person, bag, noise = (56, 0.9), (0, 0.15), (26, 0.35), (0, 0.05)
     found = detections_from_output(
         _output(
             *(
                 (100 + i * 50, 100, 20, 20, cls, s)
-                for i, (cls, s) in enumerate([chair, unsure_person, bag])
+                for i, (cls, s) in enumerate([chair, faint_person, bag, noise])
             )
         ),
         320,
@@ -72,7 +73,10 @@ def test_only_people_and_bags_and_only_confident_ones() -> None:
         0,
     )
 
-    assert [d.label for d in found] == ["handbag"]
+    assert sorted((d.label, round(d.score, 2)) for d in found) == [
+        ("handbag", 0.35),
+        ("person", 0.15),
+    ]
 
 
 def test_frames_are_taken_every_step() -> None:
