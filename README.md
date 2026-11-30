@@ -170,6 +170,12 @@ Running it for real, behind a TLS reverse proxy:
 | `MQTT_PORT=8883`, `MQTT_TLS=true`, `MQTT_CA_FILE` | sites reach the centre's broker over the internet |
 | a new `MQTT_PASSWORD` (and in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it in a deployment |
 | each site's Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`; `tls.enabled: true` | the template shows both; VigiSift trusts a private CA with `FRIGATE_CA_FILE` |
+| `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | the compose defaults are public; set Postgres's before the first `up` (it's read only when the data is created), or change it later with `ALTER ROLE` |
+
+compose keeps Postgres and Valkey on a network only the api joins: Frigate and MediaMTX, which
+parse camera streams, can't reach them. Every service restarts with Docker, and the api reports
+its health at `/healthz`. Any VigiSift setting in `.env` or the environment passes through to the
+api container; an empty one means the default.
 
 Try it all on the dev stack with a private CA:
 
