@@ -33,6 +33,13 @@ WORK = ROOT / "samples" / "demo"
 DATA = WORK / "data"
 SITE = WORK / "site"
 REPO = "https://github.com/ngduythao/vigisift"
+# The demo is published to the internet: only the dev stack's sample site and seed devices
+# (scripts/seed.py) may go into it, never a real centre's cameras or devices.
+DEMO_SITES = ("demo",)
+# The template's sample cameras (deploy/frigate/config.template.yml): a real camera added to the
+# dev Frigate never reaches the demo.
+DEMO_CAMERAS = {"shop_aisle", "eval_cam"}
+DEMO_DEVICES = {"lamp-1", "fan-1", "plug-1"}
 
 BANNER = f"""<div id="demo-banner">
   Demo with recorded alerts. The AI text is real output from qwen3-vl:8b-instruct on staged clips
@@ -68,15 +75,25 @@ def _get(opener: urllib.request.OpenerDirector, url: str) -> Any:
 
 
 def capture(args: argparse.Namespace) -> None:
+    allowed = set(args.site)
     opener = _opener(args.vigisift)
-    query = urllib.parse.urlencode({"since_minutes": 7 * 24 * 60, "limit": 200})
-    alerts = _get(opener, f"{args.vigisift}/alerts?{query}")
-    (DATA / "clips").mkdir(parents=True, exist_ok=True)
+    alerts = []
+    for site in sorted(allowed):
+        query = urllib.parse.urlencode(
+            {"since_minutes": 7 * 24 * 60, "limit": 200, "site_id": site}
+        )
+        alerts += _get(opener, f"{args.vigisift}/alerts?{query}")
+    # A fresh start: a clip left from an earlier capture would be published unlisted.
+    shutil.rmtree(DATA / "clips", ignore_errors=True)
+    (DATA / "clips").mkdir(parents=True)
     kept = []
     for alert in alerts:
         if alert["ended_at"] is None or alert["severity"] != "alert":
             continue
         site, review = alert["site_id"], alert["review_id"]
+        if site not in allowed or alert["camera"] not in DEMO_CAMERAS:
+            print(f"skipped {review}: not a sample camera")
+            continue
         quoted = f"{urllib.parse.quote(site)}/{urllib.parse.quote(review)}"
         clip = f"{args.vigisift}/alerts/{quoted}/clip"
         try:
@@ -87,8 +104,11 @@ def capture(args: argparse.Namespace) -> None:
             continue
         # The demo has no Frigate behind it, and no operator has judged anything yet.
         kept.append(alert | {"link": "", "verdict": None, "verdict_by": None, "verdict_at": None})
-    sites = _get(opener, f"{args.vigisift}/sites")
-    devices = _get(opener, f"{args.vigisift}/devices")
+    # No site's Frigate address, and no device beyond the seed's.
+    sites = [
+        s | {"ui_url": ""} for s in _get(opener, f"{args.vigisift}/sites") if s["id"] in allowed
+    ]
+    devices = [d for d in _get(opener, f"{args.vigisift}/devices") if d["id"] in DEMO_DEVICES]
     me = {"id": 0, "username": "demo", "display_name": "Demo", "role": "operator"}
     recorded = {"me": me, "sites": sites, "devices": devices, "alerts": kept}
     (DATA / "demo-data.json").write_text(json.dumps(recorded, ensure_ascii=False, indent=2))
@@ -158,6 +178,13 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 sub = parser.add_subparsers(dest="command", required=True)
 p_capture = sub.add_parser("capture")
 p_capture.add_argument("--vigisift", default="http://127.0.0.1:8000")
+p_capture.add_argument(
+    "--site",
+    action="append",
+    choices=DEMO_SITES,
+    default=None,
+    help="site to record (default: demo); a real centre's sites are never allowed",
+)
 p_drop = sub.add_parser("drop")
 p_drop.add_argument("review_ids", nargs="+")
 p_boxes = sub.add_parser("boxes")
@@ -167,4 +194,6 @@ sub.add_parser("build")
 
 if __name__ == "__main__":
     parsed = parser.parse_args()
+    if parsed.command == "capture" and not parsed.site:
+        parsed.site = list(DEMO_SITES)
     {"capture": capture, "drop": drop, "boxes": boxes, "build": build}[parsed.command](parsed)

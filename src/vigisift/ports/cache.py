@@ -106,6 +106,12 @@ class LoginAttempts(Protocol):
 
     async def reset(self, key: str) -> None: ...
 
+    async def remember(self, key: str, ttl_sec: int) -> None:
+        """Note that `key` (a client that signed in) is known, for `ttl_sec`."""
+        ...
+
+    async def knows(self, key: str) -> bool: ...
+
 
 class BoxCache(Protocol):
     """Boxes already worked out for a clip, as the JSON the console reads.

@@ -23,3 +23,9 @@ class RedisLoginAttempts:
 
     async def reset(self, key: str) -> None:
         await self._redis.delete(f"login-attempt:{key}")
+
+    async def remember(self, key: str, ttl_sec: int) -> None:
+        await self._redis.set(f"login-known:{key}", 1, ex=ttl_sec)
+
+    async def knows(self, key: str) -> bool:
+        return bool(await self._redis.exists(f"login-known:{key}"))

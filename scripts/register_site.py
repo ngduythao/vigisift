@@ -12,7 +12,7 @@ import asyncio
 import sys
 from urllib.parse import urlsplit
 
-from vigisift.config import load_settings
+from vigisift.config import load_settings, reaches_beyond_lan
 from vigisift.domain.alert import SITE_ID
 from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.topics import frigate_topic_prefix
@@ -24,6 +24,13 @@ def _url(value: str) -> str:
     if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise argparse.ArgumentTypeError(f"needs a full http(s) URL: {value!r}")
     return value.rstrip("/")
+
+
+def cleartext_risk(api_url: str) -> bool:
+    """http:// to a host on the internet: Frigate's password and token would cross in clear."""
+    parts = urlsplit(api_url)
+    host = parts.hostname
+    return parts.scheme == "http" and host is not None and reaches_beyond_lan(host)
 
 
 def _site_id(value: str) -> str:
@@ -44,6 +51,13 @@ parser.add_argument(
 
 
 async def main(args: argparse.Namespace) -> None:
+    if cleartext_risk(args.api_url):
+        print(
+            f"warning: {args.api_url} is plain http to another network: VigiSift signs in to that"
+            " Frigate with its password, which would cross in clear. Use https (FRIGATE_CA_FILE"
+            " for a private CA) or a VPN.",
+            file=sys.stderr,
+        )
     engine = create_engine(load_settings())
     await apply_schema(engine)
     async with engine.begin() as connection:
