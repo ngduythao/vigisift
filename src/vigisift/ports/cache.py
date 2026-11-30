@@ -47,10 +47,13 @@ class PendingCommand:
 class Confirmations(Protocol):
     """A command the agent proposed, waiting for a person to confirm. Expires by itself."""
 
-    async def create(self, command: PendingCommand) -> str: ...
+    async def create(self, command: PendingCommand, operator_id: int) -> str:
+        """Kept for the operator whose chat proposed it: only they can confirm it."""
+        ...
 
-    async def take(self, confirmation_id: str) -> PendingCommand | None:
-        """Read and delete in one step: clicking twice runs it once."""
+    async def take(self, confirmation_id: str, operator_id: int) -> PendingCommand | None:
+        """Read and delete in one step: clicking twice runs it once. Another operator's id
+        finds nothing, and so can't confirm it, or cancel it by trying."""
         ...
 
 

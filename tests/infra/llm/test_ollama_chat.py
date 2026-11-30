@@ -38,10 +38,8 @@ async def test_text_streams_and_usage_comes_from_the_final_chunk() -> None:
 
     assert text == "Hello there"
     assert turn.stop == "end"
-    assert turn.usage is not None and (turn.usage.input_tokens, turn.usage.output_tokens) == (
-        120,
-        8,
-    )
+    [usage] = turn.usage
+    assert (usage.input_tokens, usage.output_tokens) == (120, 8)
 
 
 async def test_tool_calls_end_the_turn_with_tool_use() -> None:
@@ -128,3 +126,11 @@ async def test_a_dead_ollama_is_chat_unavailable() -> None:
 
     with pytest.raises(ChatUnavailableError):
         await _collect(OllamaChatModel(transport=httpx.MockTransport(refuse)), ["?"])
+
+
+async def test_a_garbled_stream_is_chat_unavailable() -> None:
+    def garbled(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b'{"message": {"content": "hi"}}\nnot json\n')
+
+    with pytest.raises(ChatUnavailableError):
+        await _collect(OllamaChatModel(transport=httpx.MockTransport(garbled)), ["?"])

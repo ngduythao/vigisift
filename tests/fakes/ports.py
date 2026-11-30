@@ -74,6 +74,7 @@ class FakeTokenBudget:
         return max(self.limit - self.spent, 0)
 
     async def spend(self, tokens: int) -> None:
+        await asyncio.sleep(0)  # a real budget waits on Valkey: a cancellation can land here
         self.spent += tokens
 
 

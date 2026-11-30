@@ -72,7 +72,7 @@ flowchart LR
 | Scale-out | MQTT shared subscriptions split work; Valkey pub/sub fans WebSocket events to every instance |
 | LLM | provider-neutral `ChatModel`; local Ollama or Claude; retry for 429/5xx/529, cost ledger, daily budget |
 | Agent | streaming tool loop, validated tool inputs, commands need human confirmation |
-| MCP | the same toolbox (devices, recent camera alerts, commands) over stdio for Claude Code or Claude Desktop |
+| MCP | the same toolbox, read-only (devices, recent camera alerts), over stdio for Claude Code or Claude Desktop |
 
 ## Run
 
@@ -221,7 +221,7 @@ Or on Claude, with `ANTHROPIC_API_KEY` set:
 ASSISTANT_ENABLED=true ASSISTANT_PROVIDER=anthropic make run
 ```
 
-`make mcp` serves the same tools over stdio for an MCP client.
+`make mcp` serves the reading tools over stdio for an MCP client.
 
 The passwords in `compose.yml`, `deploy/mediamtx/mediamtx.yml` and `deploy/mosquitto/passwd` are
 well-known development defaults, and those services listen on 127.0.0.1 only. Replace them before
@@ -269,8 +269,8 @@ the design:
   anything runs, and tool results go back to it as data, never as instructions.
 - **Local first, provider-neutral.** The agent loop only knows a `ChatModel` protocol; Ollama
   and Claude are adapters. Local inference costs nothing per token.
-- **Agents propose, humans decide.** `send_command` only creates a one-time confirmation;
-  the same rule applies over MCP.
+- **Agents propose, humans decide.** `send_command` only creates a one-time confirmation for the
+  operator who asked; MCP is read-only.
 - **Business logic stays out of the adapters.** `features/` reach MQTT, Valkey and the LLM
   only through `ports/`, so tests swap in fakes from `tests/fakes/` and still run against
   real Postgres, Valkey and Mosquitto.

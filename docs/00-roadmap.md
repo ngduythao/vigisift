@@ -256,6 +256,7 @@ labelled clips from reviews.
 | Audit B | The rule re-check no longer holds a row lock while the model runs, and a failing alert can't block the queue; startup skips an unchanged schema; a lost `end` message no longer leaves `ended_at` empty; reconcile and the label export fixes. | ruff, mypy, pytest | The audit's outage case (an hour without Ollama used up every alert's tries) fixed before merge |
 | Audit C | Sign-in counters taken narrowest first, so one client can't lock an account out everywhere; dev MQTT password refused when deployed; hashed CSP and security headers; API docs off by default; demo capture limited to the sample site. | ruff, mypy, pytest, a browser check for CSP violations | Lockout reproduced by the audit |
 | Audit D | compose: only the api reaches Postgres and Valkey; Valkey password; Postgres on a named volume; restart policies and an api health check; every setting passes through, empty meaning default; `ANTHROPIC_API_KEY` is a setting. | ruff, mypy, pytest, `docker compose config`, the stack restarted with the dev data copied | The anonymous Postgres volume was found by the plan review |
+| Audit E | Cut-off answers still count toward the token budget; fallback usage billed per model; the declined model's tool calls are dropped; confirmations belong to the operator who asked; MCP is read-only; reused idempotency keys are a 409. | ruff, mypy, pytest | Fallback behaviour taken from Anthropic's docs |
 
 ### Foundation stage log
 

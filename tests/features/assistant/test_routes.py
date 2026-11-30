@@ -99,3 +99,33 @@ async def test_a_confirmation_survives_the_broker_being_down(
 
     assert refused.status_code == 503 and refused.json()["detail"] == "broker_unavailable"
     assert retried.status_code == 200, "the operator can click again once the broker is back"
+
+
+async def test_only_the_operator_who_asked_can_confirm(
+    assistant: tuple[AsyncClient, FakeAnthropicClient], admin: AsyncClient, mqtt: FakeMqttClient
+) -> None:
+    http, _ = assistant
+    events = _sse((await http.post("/assistant/chat", json={"message": "turn off the light"})).text)
+    confirmation = next(data for kind, data in events if kind == "confirmation")
+
+    other = await admin.post(f"/assistant/confirmations/{confirmation['id']}")
+    mine = await http.post(f"/assistant/confirmations/{confirmation['id']}")
+
+    assert other.status_code == 404, "another operator can neither confirm nor cancel it"
+    assert mine.status_code == 200
+
+
+async def test_an_unexpected_error_still_ends_the_stream_with_an_error_event(
+    settings: Settings, mqtt: FakeMqttClient, client: AsyncClient
+) -> None:
+    llm = FakeAnthropicClient(say("ok"))
+    llm.fail_with = RuntimeError("a bug")
+    app = create_app(settings, mqtt, AnthropicChatModel(llm), frigate=FakeFrigateApi())
+    async with (
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
+        app.router.lifespan_context(app),
+    ):
+        await login(http, "anna")
+        response = await http.post("/assistant/chat", json={"message": "hi"})
+
+    assert _sse(response.text)[-1] == ("error", {"message": "assistant_unavailable"})

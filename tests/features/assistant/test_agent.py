@@ -1,7 +1,12 @@
+import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
-from tests.fakes.anthropic import FakeAnthropicClient, call, say
+import anyio
+import pytest
+
+from tests.fakes.anthropic import FakeAnthropicClient, Hop, Usage, call, say
 from tests.fakes.ports import (
     FakeTokenBudget,
 )
@@ -9,6 +14,7 @@ from vigisift.domain.usage import LlmUsage
 from vigisift.features.assistant.agent import Agent, AgentEvent
 from vigisift.features.assistant.tools import Toolbox
 from vigisift.infra.llm.anthropic_chat import AnthropicChatModel
+from vigisift.ports.llm import ChatUnavailableError, ModelTurn
 
 
 async def _run(agent: Agent, question: str = "anything new?") -> list[AgentEvent]:
@@ -119,3 +125,84 @@ async def test_no_budget_means_no_call(toolbox: Toolbox) -> None:
 
     assert llm.requests == []
     assert events[-1].kind == "error"
+
+
+class _Hanging:
+    """A paid model that streams a little, then never finishes (the browser will leave)."""
+
+    name = "claude-opus-5"
+    paid = True
+
+    async def stream(
+        self, system: str, transcript: list[Any], tools: list[dict[str, Any]]
+    ) -> AsyncIterator[str | ModelTurn]:
+        yield "Checking the cameras " * 20
+        await asyncio.Event().wait()
+
+
+async def test_an_answer_cut_off_by_the_client_still_counts_toward_the_budget(
+    toolbox: Toolbox,
+) -> None:
+    """Closing the tab mid-answer used to spend real tokens the daily budget never saw."""
+    budget = FakeTokenBudget()
+    usages: list[LlmUsage] = []
+
+    async def sink(usage: LlmUsage) -> None:
+        await asyncio.sleep(0)  # the ledger writes to Postgres
+        usages.append(usage)
+
+    agent = Agent(_Hanging(), toolbox, budget, sink)
+    with anyio.move_on_after(0.2):
+        # As Starlette does when the client disconnects: the body's scope is cancelled.
+        async for _ in agent.run("anything new?"):
+            pass
+
+    assert budget.spent > 0
+    assert [u.model for u in usages] == ["claude-opus-5"]
+    assert usages[0].input_tokens > 0 and usages[0].output_tokens > 0
+
+
+async def test_every_model_of_a_fallback_reaches_the_ledger_and_the_budget(
+    toolbox: Toolbox,
+) -> None:
+    reply = say("ok")
+    reply.usage = Usage(
+        iterations=[
+            Hop("message", "claude-opus-5", input_tokens=100, output_tokens=10),
+            Hop("fallback_message", "claude-opus-4-8", input_tokens=120, output_tokens=20),
+        ]
+    )
+    budget = FakeTokenBudget()
+    agent, usages = _agent(FakeAnthropicClient(reply), toolbox, budget=budget)
+
+    await _run(agent)
+
+    assert [u.model for u in usages] == ["claude-opus-5", "claude-opus-4-8"]
+    assert budget.spent == 250
+
+
+class _Refused:
+    """A paid model whose provider refuses the request before answering (a 429 after retries)."""
+
+    name = "claude-opus-5"
+    paid = True
+
+    async def stream(
+        self, system: str, transcript: list[Any], tools: list[dict[str, Any]]
+    ) -> AsyncIterator[str | ModelTurn]:
+        raise ChatUnavailableError("RateLimitError")
+        yield ""  # pragma: no cover (makes this an async generator)
+
+
+async def test_a_request_the_provider_refused_up_front_costs_nothing(toolbox: Toolbox) -> None:
+    budget = FakeTokenBudget()
+    usages: list[LlmUsage] = []
+
+    async def sink(usage: LlmUsage) -> None:
+        usages.append(usage)
+
+    with pytest.raises(ChatUnavailableError):
+        async for _ in Agent(_Refused(), toolbox, budget, sink).run("anything new?"):
+            pass
+
+    assert budget.spent == 0 and usages == []

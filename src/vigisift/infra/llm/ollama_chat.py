@@ -131,8 +131,10 @@ class OllamaChatModel:
                         )
                     if chunk.get("done"):
                         done = chunk
-        except httpx.HTTPError as error:
-            raise ChatUnavailableError(f"ollama: {error}") from error
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            # ValueError covers a malformed line (json.JSONDecodeError) and KeyError a tool
+            # call without a function name: Ollama answered, but nothing usable.
+            raise ChatUnavailableError(f"ollama: {type(error).__name__}: {error}") from error
 
         # Ollama + qwen3-vl quirk: sometimes the whole answer is in `thinking` and
         # `content` is empty. Only then take what follows the last </think> tag.
@@ -150,9 +152,11 @@ class OllamaChatModel:
             else "max_tokens"
             if done.get("done_reason") == "length"
             else "end",
-            usage=LlmUsage(
-                model=f"ollama:{self.name}",
-                input_tokens=int(done.get("prompt_eval_count") or 0),
-                output_tokens=int(done.get("eval_count") or 0),
+            usage=(
+                LlmUsage(
+                    model=f"ollama:{self.name}",
+                    input_tokens=int(done.get("prompt_eval_count") or 0),
+                    output_tokens=int(done.get("eval_count") or 0),
+                ),
             ),
         )
