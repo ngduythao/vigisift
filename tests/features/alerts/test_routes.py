@@ -149,3 +149,17 @@ async def test_without_a_detector_model_clips_have_no_boxes(
 
     assert response.status_code == 404
     assert response.json()["detail"] == "boxes_off"
+
+
+async def test_history_can_list_alerts_without_detections(
+    client: AsyncClient, runtime: Runtime
+) -> None:
+    """Frigate's detections are its lower tier; the console's History shows alerts only."""
+    await _seed(runtime)
+
+    alerts = (
+        await client.get("/alerts", params={"since_minutes": 10080, "severity": "alert"})
+    ).json()
+
+    assert [a["review_id"] for a in alerts] == ["2.0-sus"]
+    assert (await client.get("/alerts", params={"severity": "panic"})).status_code == 422

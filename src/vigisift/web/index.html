@@ -161,6 +161,7 @@
   .fact li.more { display: none; }
   .fact.expanded li.more { display: list-item; }
   .show-more { margin-top: 6px; padding: 3px 10px; font-size: 12px; }
+  #history-older { margin: 12px 20px; padding: 8px 14px; font-size: 13px; }
   /* The body's bottom padding would show through under a bar pinned at 0. */
   .decide { order: 5; position: sticky; bottom: -16px; margin: 0 -20px -16px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--bg); }
   .verdicts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
@@ -181,7 +182,7 @@
   #answer { white-space: pre-wrap; margin-top: 12px; color: var(--text-2); }
   #confirmations button { margin-top: 8px; }
 
-  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 13px; max-width: calc(100% - 32px); }
+  #toast { pointer-events: none; position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 13px; max-width: calc(100% - 32px); }
   dialog { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg); color: var(--text); padding: 20px; width: min(340px, calc(100% - 32px)); box-sizing: border-box; }
   dialog::backdrop { background: rgb(0 0 0 / .5); }
   dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 16px; }
@@ -293,6 +294,7 @@
           <thead><tr><th>Alert</th><th>Level</th><th class="hide-small">Site</th><th class="hide-small">Camera</th><th>Time</th><th>Verdict</th></tr></thead>
           <tbody id="history"></tbody>
         </table>
+        <button id="history-older" class="show-more" hidden>Load older</button>
       </div>
       <div class="detail-pane" id="history-detail"></div>
     </div>
@@ -389,6 +391,17 @@ const lists = {
   history: { items: new Map(), selected: null, rendered: null, loads: 0, rows: $("history"), detail: $("history-detail"), empty: "No alerts in the last 7 days." },
 };
 const notes = new Map();
+let me = null;
+// Alerts judged in the last few seconds: a queue load that started before the verdict
+// committed must not bring them back.
+const justJudged = new Map();
+const JUST_JUDGED_MS = 10000;
+// After the selected alert is swapped by someone else (another operator judged it), verdict
+// keys wait a moment: a key pressed for the old alert must not judge the new one.
+let swapGuardUntil = 0;
+// History: the oldest start time of the pages fetched with "Load older" (null: only the
+// newest page). A live refresh reloads everything from there, so older rows stay current.
+let historyCursor = null;
 
 // Every API call goes through here: an expired session (401) returns to sign-in.
 async function api(path, options = {}) {
@@ -400,30 +413,65 @@ async function api(path, options = {}) {
   return response;
 }
 
-function showLogin() {
+function showLogin(message = "") {
   $("app").hidden = true; $("who").textContent = "";
   $("login").hidden = false;
+  $("login-error").textContent = message;
+  // The next person at this screen must not get the last one's live stream, notes or lists.
+  if (socket) { socket.onclose = null; socket.close(); socket = null; }
+  asking?.abort();
+  for (const name of Object.keys(pending)) clearTimeout(pending[name]);
+  for (const name of Object.keys(failing)) delete failing[name];
+  retryMs = 1000;
+  notes.clear(); justJudged.clear(); saving.clear(); historyCursor = null; me = null;
+  queueTruncated = false;
+  for (const list of Object.values(lists)) {
+    list.loads++;
+    stopClip(list.detail);
+    list.items = new Map(); list.selected = null; list.rendered = list.renderedKey = null;
+    list.rows.replaceChildren(); list.detail.replaceChildren();
+  }
+  for (const id of ["events", "confirmations", "metrics", "devices"]) $(id).replaceChildren();
+  $("events-empty").hidden = false;
+  $("answer").textContent = ""; $("chat").reset();
+  $("queue-count").textContent = ""; $("nav-review-count").textContent = "";
 }
 
 async function start() {
-  const response = await fetch("/auth/me");
+  let response;
+  try {
+    response = await fetch("/auth/me");
+  } catch {
+    // The server is down or the network dropped: say so, and keep trying.
+    showLogin("Can't reach VigiSift. Retrying…");
+    setTimeout(start, 5000);
+    return;
+  }
   if (!response.ok) { showLogin(); return; }
-  const me = await response.json();
+  me = await response.json();
   $("who").textContent = `${me.display_name} (${me.role})`;
   $("login").hidden = true; $("app").hidden = false;
   showTab();
-  await loadSites();
-  await Promise.allSettled([loadQueue(), loadHistory(), loadMetrics(), loadDevices()]);
+  // A failed site list must not keep the live stream from starting.
+  try { await loadSites(); } catch (error) { console.error("loading sites failed", error); }
   connectEvents();
+  // Through `later`, so a first load that fails is retried like any other.
+  reloadAll(0);
 }
 
 $("login").onsubmit = async (event) => {
   event.preventDefault();
   const form = event.target;
-  const response = await fetch("/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: form.username.value.trim().toLowerCase(), password: form.password.value }),
-  });
+  let response;
+  try {
+    response = await fetch("/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: form.username.value.trim().toLowerCase(), password: form.password.value }),
+    });
+  } catch {
+    $("login-error").textContent = "Can't reach VigiSift. Check the connection and try again.";
+    return;
+  }
   form.password.value = "";
   if (response.status === 204) { $("login-error").textContent = ""; start(); return; }
   $("login-error").textContent = response.status === 429
@@ -432,8 +480,10 @@ $("login").onsubmit = async (event) => {
 };
 
 $("logout").onclick = async () => {
-  await fetch("/auth/logout", { method: "POST" });
-  if (socket) { socket.onclose = null; socket.close(); }
+  // The session cookie can only be cleared by the server: if that failed, the next person at
+  // this screen would still be signed in as this operator.
+  const ok = await fetch("/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
+  if (!ok) { showToast("Couldn't sign out. Check the connection and try again."); return; }
   $("login").reset();
   showLogin();
 };
@@ -525,6 +575,8 @@ async function loadSites() {
 function chooseSite(id, reload = true) {
   currentSite = id;
   remember(SITE_KEY, id);
+  historyCursor = null;
+  lists.history.items = new Map();
   renderSites();
   if (!reload) return;
   closeHistoryAlert();
@@ -637,6 +689,12 @@ function move(name, delta) {
   if (!keys.length) return;
   const index = keys.indexOf(list.selected);
   select(name, keys[Math.min(Math.max(index + delta, 0), keys.length - 1)]);
+  // Focus follows the selection when it was in the list (the operator clicked a row first):
+  // otherwise Space or Enter would act on the row clicked earlier, not the one on screen.
+  if (list.rows.contains(document.activeElement)) {
+    const current = list.rows.querySelector('[aria-current="true"]');
+    (current?.matches("button") ? current : current?.querySelector("button"))?.focus({ preventScroll: true });
+  }
 }
 
 function fact(label, content) {
@@ -893,6 +951,8 @@ function decideBar(name, a) {
     if (verdict === "suspicious") button.className = "primary";
     button.append(text("kbd", shortcut));
     button.onclick = () => decide(name, a, verdict);
+    // A save still in flight for this alert (the operator came back to it meanwhile).
+    button.disabled = saving.has(key);
     buttons.append(button);
   }
   const note = Object.assign(document.createElement("input"), { placeholder: "Add a note (optional)", maxLength: 500, value: notes.get(key) ?? "" });
@@ -916,7 +976,9 @@ function renderDetail(name) {
   if (name === "history" && !historyAlertOpen()) return;
   const list = lists[name];
   const a = list.items.get(list.selected);
-  const snapshot = a ? JSON.stringify(a) : null;
+  // Reconcile stamps updated_at on every pass even when nothing visible changed; such a
+  // refresh must not rebuild the detail (and lose its scroll).
+  const snapshot = a ? JSON.stringify({ ...a, updated_at: null, first_seen_at: null }) : null;
   // A live refresh with nothing new must not reset the scroll position or the note's focus.
   if (snapshot !== null && snapshot === list.rendered) return;
   const note = list.detail.querySelector(".note");
@@ -942,19 +1004,24 @@ function showToast(message) {
   showToast.timer = setTimeout(() => { $("toast").hidden = true; }, 3000);
 }
 
-let saving = false;
+// Saves in flight, by alert: another alert can be judged meanwhile, the same one can't twice.
+const saving = new Set();
 
 async function decide(name, a, verdict) {
-  if (saving) return;
-  saving = true;
-  const list = lists[name];
   const key = alertKey(a);
-  const buttons = list.detail.querySelectorAll(".verdicts button");
-  buttons.forEach((button) => (button.disabled = true));
+  if (saving.has(key)) return;
+  saving.add(key);
+  const list = lists[name];
+  // The bar on screen when the key was pressed; by the time the answer comes the operator
+  // may be on another alert, whose bar must not get this alert's result.
+  const shown = () => (list.renderedKey === key ? list.detail : null);
+  const setButtons = (disabled) => shown()?.querySelectorAll(".verdicts button").forEach((b) => { b.disabled = disabled; });
+  setButtons(true);
   const failed = () => {
-    buttons.forEach((button) => (button.disabled = false));
-    const error = list.detail.querySelector(".decide-error");
+    setButtons(false);
+    const error = shown()?.querySelector(".decide-error");
     if (error) error.textContent = "Couldn't save the verdict. Try again.";
+    else showToast(`Couldn't save the verdict for ${a.camera} at ${shortTime(a.started_at)}. Open it and try again.`);
   };
   try {
     const response = await api(`/alerts/${encodeURIComponent(a.site_id)}/${encodeURIComponent(a.review_id)}/verdict`, {
@@ -962,17 +1029,18 @@ async function decide(name, a, verdict) {
     });
     if (!response.ok) { failed(); return; }
     notes.delete(key);
+    markJudged(key, verdict, me?.username);
     if (name === "review") {
       showToast(`Marked ${verdict}. Change it in History if needed.`);
       removeFromQueue(key);
       if (queueTruncated) later("queue", loadQueue);
     } else {
       showToast(`Marked ${verdict}.`);
-      buttons.forEach((button) => (button.disabled = false));
+      setButtons(false);
       later("queue", loadQueue);
     }
     later("history", loadHistory); later("metrics", loadMetrics);
-  } catch { failed(); } finally { saving = false; }
+  } catch { failed(); } finally { saving.delete(key); }
 }
 
 function renderQueueCount() {
@@ -982,42 +1050,128 @@ function renderQueueCount() {
   document.querySelector("[data-tab=review]").title = `Review, ${count} waiting`;
 }
 
-function removeFromQueue(key) {
+// `by` is who judged it, when someone else did (a live event); null for this operator's own.
+function removeFromQueue(key, by = null) {
+  const now = Date.now();
+  for (const [judged, until] of justJudged) if (until <= now) justJudged.delete(judged);
+  justJudged.set(key, now + JUST_JUDGED_MS);
   const list = lists.review;
   if (!list.items.has(key)) return;
   const keys = [...list.items.keys()];
+  const wasSelected = list.selected === key;
   list.items.delete(key);
   keepSelection("review", keys);
   renderRows("review"); renderDetail("review"); renderQueueCount();
+  if (wasSelected && by && currentTab() === "review") {
+    showToast(list.selected ? `${by} judged the alert you had open; showing the next one.` : `${by} judged the alert you had open.`);
+    swapGuardUntil = Date.now() + 600;
+    // A click aimed at the old alert must not land on the new one either.
+    const bar = list.detail.querySelectorAll(".verdicts button");
+    bar.forEach((b) => { b.disabled = true; });
+    setTimeout(() => bar.forEach((b) => { b.disabled = saving.has(list.selected); }), 600);
+  }
 }
 
-async function loadInto(name, path) {
+function recentlyJudged(key) {
+  const until = justJudged.get(key);
+  if (until === undefined) return false;
+  if (until > Date.now()) return true;
+  justJudged.delete(key);
+  return false;
+}
+
+// A non-OK answer throws, so `later` logs it and tries again; only a load overtaken by a
+// newer one (switching site quickly) returns null.
+async function fetchAlerts(name, path) {
   const list = lists[name];
   const load = ++list.loads;
   const response = await api(path);
-  if (!response.ok) return null;
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
   const alerts = await response.json();
-  // Switching site quickly can return an older answer last; only the newest counts.
-  if (load !== list.loads) return null;
+  return load === list.loads ? alerts : null;
+}
+
+function show(name, alerts) {
+  const list = lists[name];
   const keys = [...list.items.keys()];
+  const open = list.items.get(list.selected);
   list.items = new Map(alerts.map((a) => [alertKey(a), a]));
+  // An alert open in History stays open even when a refresh no longer lists it (it slid past
+  // the loaded rows): swapping it for another under the operator's eyes would be worse.
+  if (name === "history" && historyAlertOpen() && open && !list.items.has(alertKey(open))) {
+    list.items = new Map([...list.items, [alertKey(open), open]].sort(([, x], [, y]) => (x.started_at < y.started_at ? 1 : -1)));
+  }
   keepSelection(name, keys);
   renderRows(name); renderDetail(name);
-  return alerts;
 }
 
 async function loadQueue() {
-  const alerts = await loadInto("review", `/queue?limit=${PAGE_SIZE}${siteParam()}`);
+  const alerts = await fetchAlerts("review", `/queue?limit=${PAGE_SIZE}${siteParam()}`);
   if (!alerts) return;
   queueTruncated = alerts.length >= PAGE_SIZE;
+  show("review", alerts.filter((a) => !recentlyJudged(alertKey(a))));
   renderQueueCount();
 }
 
-const loadHistory = () => loadInto("history", `/alerts?limit=${PAGE_SIZE}&since_minutes=${7 * 24 * 60}${siteParam()}`);
+const HISTORY_PATH = () => `/alerts?severity=alert&since_minutes=${7 * 24 * 60}${siteParam()}`;
+// The API returns at most this many rows: beyond that, a refresh falls back to the newest page.
+const HISTORY_MAX = 200;
+
+// A live refresh reloads every row from the oldest page fetched so far, so a verdict on an
+// older row shows up too.
+async function loadHistory() {
+  const cursor = historyCursor;
+  const range = cursor === null
+    ? `${HISTORY_PATH()}&limit=${PAGE_SIZE}`
+    : `${HISTORY_PATH()}&limit=${HISTORY_MAX}&started_after=${encodeURIComponent(cursor)}`;
+  const rows = await fetchAlerts("history", range);
+  if (!rows) return;
+  if (cursor !== null && rows.length >= HISTORY_MAX) {
+    historyCursor = null;  // too much to keep current: back to the newest page
+    show("history", rows.slice(0, PAGE_SIZE));
+  } else {
+    show("history", rows);
+  }
+  $("history-older").hidden = rows.length < PAGE_SIZE;
+}
+
+// Its own request, not through `fetchAlerts`: a live refresh and this must not cancel each other.
+$("history-older").onclick = async () => {
+  const fetched = [...lists.history.items.values()].filter((a) => historyCursor === null || a.started_at >= historyCursor);
+  const before = historyCursor ?? fetched.at(-1)?.started_at;
+  if (!before) return;
+  const site = currentSite;
+  const button = $("history-older");
+  button.disabled = true;
+  try {
+    const response = await api(`${HISTORY_PATH()}&limit=${PAGE_SIZE}&started_before=${encodeURIComponent(before)}`);
+    if (!response.ok) throw new Error(`older alerts: ${response.status}`);
+    const older = await response.json();
+    if (site !== currentSite) return;
+    if (older.length) historyCursor = older.at(-1).started_at;
+    const rows = new Map([...lists.history.items, ...older.map((a) => [alertKey(a), a])]);
+    show("history", [...rows.values()].sort((x, y) => (x.started_at < y.started_at ? 1 : -1)));
+    button.hidden = older.length < PAGE_SIZE;
+  } catch (error) {
+    console.error("loading older alerts failed", error);
+    showToast("Couldn't load older alerts. Try again.");
+  } finally { button.disabled = false; }
+};
+
+// Show a verdict at once on the rows that hold this alert (an older History row, or one kept
+// open), without waiting for a refresh.
+function markJudged(key, verdict, by) {
+  for (const name of ["history"]) {
+    const a = lists[name].items.get(key);
+    if (!a) continue;
+    lists[name].items.set(key, { ...a, verdict, verdict_by: by });
+    renderRows(name); renderDetail(name);
+  }
+}
 
 async function loadMetrics() {
   const response = await api("/review-metrics?days=7");
-  if (!response.ok) return;
+  if (!response.ok) throw new Error(`metrics: ${response.status}`);
   const rows = await response.json();
   const pct = (value) => (value === null ? "–" : `${Math.round(value * 100)}%`);
   const head = document.createElement("tr");
@@ -1031,7 +1185,7 @@ async function loadMetrics() {
 
 async function loadDevices() {
   const response = await api("/devices");
-  if (!response.ok) return;
+  if (!response.ok) throw new Error(`devices: ${response.status}`);
   const devices = await response.json();
   $("devices").replaceChildren(...devices.map((d) => {
     const row = document.createElement("tr");
@@ -1048,11 +1202,21 @@ async function loadDevices() {
   }));
 }
 
+// What an operator can do about a refused command, in words.
+const COMMAND_ERRORS = {
+  broker_unavailable: "the MQTT broker is unreachable; try again when it's back",
+  idempotency_key_reused: "a request id was reused for another command; reload the page",
+  device_not_found: "no such device",
+};
+
 async function command(deviceId, action) {
   const response = await api(`/devices/${encodeURIComponent(deviceId)}/commands`, {
     method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ action }),
   });
-  log(response.ok ? `command ${action} → ${deviceId}` : `command refused: ${(await response.json()).detail}`);
+  if (response.ok) { log(`command ${action} → ${deviceId}`); return; }
+  // A proxy or a crash can answer with HTML, not the API's JSON.
+  const detail = await response.json().then((body) => body.detail, () => `HTTP ${response.status}`);
+  log(`command refused: ${COMMAND_ERRORS[detail] || detail}`);
 }
 
 function log(line) {
@@ -1087,14 +1251,17 @@ function setLive(on) {
 
 // After a gap in the event stream (a reconnect, or the server's own `resync`), anything may
 // have changed.
-function reloadAll() {
-  later("queue", loadQueue); later("history", loadHistory); later("metrics", loadMetrics);
-  later("devices", loadDevices);
+function reloadAll(delayMs = 1000) {
+  later("queue", loadQueue, delayMs); later("history", loadHistory, delayMs);
+  later("metrics", loadMetrics, delayMs); later("devices", loadDevices, delayMs);
 }
 
 let socket;
 let retryMs = 1000;
 function connectEvents() {
+  // One stream per page: signing in again within the server's session check would otherwise
+  // leave the old socket alive beside a new one.
+  if (socket && socket.readyState <= WebSocket.OPEN) return;
   socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/events`);
   socket.onopen = () => { retryMs = 1000; setLive(true); };
   socket.onmessage = (message) => {
@@ -1104,7 +1271,8 @@ function connectEvents() {
       later("queue", loadQueue); later("history", loadHistory); later("metrics", loadMetrics);
     } else if (event.type === "alert_verdict") {
       log(`${event.by} judged ${event.site_id}/${event.review_id} ${event.verdict}`);
-      removeFromQueue(`${event.site_id}/${event.review_id}`);
+      removeFromQueue(`${event.site_id}/${event.review_id}`, event.by === me?.username ? null : event.by);
+      markJudged(`${event.site_id}/${event.review_id}`, event.verdict, event.by);
       later("history", loadHistory); later("metrics", loadMetrics);
     } else if (event.type === "presence") { log(`${event.device_id} is ${event.state}`); later("devices", loadDevices); }
     else if (event.type === "command") { log(`command ${event.command_id.slice(0, 8)} ${event.status}`); later("devices", loadDevices); }
@@ -1124,35 +1292,72 @@ function connectEvents() {
   };
 }
 
+// One question at a time: a second one cancels the first, so two answers never interleave.
+let asking = null;
+
 async function ask(question) {
+  asking?.abort();
+  const controller = new AbortController();
+  asking = controller;
   $("answer").textContent = ""; $("confirmations").replaceChildren();
-  const response = await api("/assistant/chat", { method: "POST", body: JSON.stringify({ message: question }) });
-  if (!response.ok) { $("answer").textContent = `Assistant unavailable (${response.status}).`; return; }
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    const chunks = buffer.split("\n\n"); buffer = chunks.pop();
-    for (const chunk of chunks) {
-      const [kindLine, dataLine] = chunk.split("\n");
-      const kind = kindLine.replace("event: ", ""), data = JSON.parse(dataLine.replace("data: ", ""));
-      if (kind === "text") $("answer").textContent += data.text;
-      if (kind === "error") $("answer").textContent += `\n[${data.message}]`;
-      if (kind === "confirmation") {
-        const button = text("button", `Confirm: ${data.summary}`);
-        button.onclick = async () => {
-          const result = await api(`/assistant/confirmations/${encodeURIComponent(data.id)}`, { method: "POST" });
-          button.disabled = true; button.textContent = result.ok ? "Sent" : "Expired";
-        };
-        $("confirmations").append(button);
+  try {
+    const response = await api("/assistant/chat", {
+      method: "POST", body: JSON.stringify({ message: question }), signal: controller.signal,
+    });
+    if (!response.ok) { $("answer").textContent = `Assistant unavailable (${response.status}).`; return; }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const chunks = buffer.split("\n\n"); buffer = chunks.pop();
+      for (const chunk of chunks) {
+        const [kindLine, dataLine] = chunk.split("\n");
+        const kind = kindLine.replace("event: ", ""), data = JSON.parse(dataLine.replace("data: ", ""));
+        if (kind === "text") $("answer").textContent += data.text;
+        if (kind === "error") $("answer").textContent += `\n[${data.message}]`;
+        if (kind === "confirmation") $("confirmations").append(confirmButton(data));
       }
     }
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    console.error("assistant stream failed", error);
+    $("answer").textContent += "\n[The answer was cut off: connection lost.]";
+  } finally {
+    if (asking === controller) asking = null;
   }
 }
 
+// What happened to a confirmed command, by the answer's status.
+const CONFIRM_RESULTS = { 404: "Expired", 409: "Not possible now (device state changed)" };
+
+function confirmButton(data) {
+  const button = text("button", `Confirm: ${data.summary}`);
+  button.onclick = async () => {
+    // At once: a double click must not send a second request that then reads "Expired".
+    button.disabled = true;
+    try {
+      const result = await api(`/assistant/confirmations/${encodeURIComponent(data.id)}`, { method: "POST" });
+      if (result.ok) { button.textContent = "Sent"; return; }
+      if (result.status === 503) {
+        // The confirmation is kept: the operator can click again once the broker is back.
+        button.textContent = `Broker unreachable, try again: ${data.summary}`;
+        button.disabled = false;
+        return;
+      }
+      button.textContent = CONFIRM_RESULTS[result.status] || `Failed (${result.status})`;
+    } catch {
+      button.textContent = `Couldn't reach VigiSift, try again: ${data.summary}`;
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
 $("chat").onsubmit = (event) => { event.preventDefault(); const q = event.target.q.value.trim(); if (q) ask(q); };
+
+const isListRow = (node) => Boolean(node.closest(".row, .row-open"));
 
 document.addEventListener("keydown", (event) => {
   if ($("app").hidden || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1170,8 +1375,9 @@ document.addEventListener("keydown", (event) => {
     case "k": case "ArrowUp": move(name, -1); break;
     case "o": if (a && /^https?:\/\//.test(a.link)) window.open(a.link, "_blank", "noopener,noreferrer"); break;
     case " ": {
-      // A focused control already acts on Space by itself.
-      if (event.target.closest("a, button, video") || !canDecide) return;
+      // A focused control already acts on Space by itself, except the list's own rows: Space
+      // means "play" there, as everywhere in the list.
+      if ((event.target.closest("a, button, video") && !isListRow(event.target)) || !canDecide) return;
       const video = list.detail.querySelector("video");
       if (video?.paused) video.play().catch(() => {});
       else video?.pause();
@@ -1179,8 +1385,8 @@ document.addEventListener("keydown", (event) => {
     }
     case "n": if (canDecide) list.detail.querySelector(".note")?.focus(); break;
     case "Enter":
-      // A focused button or link already acts on Enter by itself.
-      if (name !== "history" || event.target.closest("a, button") || !a) return;
+      // A focused button or link already acts on Enter by itself (a list row opens its alert).
+      if (name !== "history" || (event.target.closest("a, button") && !isListRow(event.target)) || !a) return;
       openHistoryAlert(alertKey(a));
       break;
     case "Escape":
@@ -1190,7 +1396,7 @@ document.addEventListener("keydown", (event) => {
     default: {
       // Holding a key repeats it; that must not judge a run of alerts.
       const verdict = VERDICTS.find(([, , shortcut]) => shortcut === event.key);
-      if (!verdict || !a || event.repeat || !canDecide) return;
+      if (!verdict || !a || event.repeat || !canDecide || Date.now() < swapGuardUntil) return;
       decide(name, a, verdict[0]);
     }
   }

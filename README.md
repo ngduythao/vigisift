@@ -20,7 +20,7 @@ M4 Pro with 24 GB, with `qwen3-vl:8b-instruct` and no paid service:
 | Clips with an AI summary | 59/60 (one clip raised no alert), none timed out |
 | Summary delay after an alert closes | ~100 seconds (median) |
 | Throughput per vision-model machine | ~50 alerts per hour, across all its cameras |
-| Automated tests | 242, against real Postgres, Valkey and Mosquitto |
+| Automated tests | over 300, against real Postgres, Valkey and Mosquitto |
 
 Read these numbers with care. The clips are staged, with actors, one camera angle and clear
 actions, and they were reused across runs, so these numbers compare configurations and don't predict a

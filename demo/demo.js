@@ -76,8 +76,14 @@
     }
     if (path === "/alerts") {
       const minimum = params.get("min_threat_level");
+      const severity = params.get("severity");
+      const before = params.get("started_before");
+      const after = params.get("started_after");
       const rows = alerts
         .filter(inSite(site))
+        .filter((a) => severity === null || a.severity === severity)
+        .filter((a) => before === null || Date.parse(a.started_at) < Date.parse(before))
+        .filter((a) => after === null || Date.parse(a.started_at) >= Date.parse(after))
         .filter((a) => minimum === null || (a.level !== null && a.level >= Number(minimum)));
       return json(rows.sort(newestFirst).slice(0, limit));
     }
