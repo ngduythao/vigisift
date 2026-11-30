@@ -1,3 +1,4 @@
+import ipaddress
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -12,7 +13,19 @@ DEFAULT_VLM_MODEL = "qwen3-vl:8b-instruct"
 # The MQTT password committed in deploy/mosquitto/passwd for development. Fine on a laptop, where
 # the broker listens on 127.0.0.1 only; anywhere real it lets anyone command every device.
 DEV_MQTT_PASSWORD = "vigisift"
-_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+# Names that stay on the machine or the local network (mDNS, home routers, Docker, Tailscale).
+_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net")
+
+
+def reaches_beyond_lan(host: str) -> bool:
+    """A host on the internet: a global IP address, or a dotted name outside local suffixes."""
+    name = host.strip("[]").lower().rstrip(".")
+    try:
+        return ipaddress.ip_address(name).is_global
+    except ValueError:
+        pass
+    return "." in name and not name.endswith(_LOCAL_SUFFIXES)
 
 
 class FrigateCredential(BaseModel):
@@ -114,7 +127,8 @@ class Settings(BaseSettings):
     public_origin: str | None = None
     # The WebSocket re-checks the session this often: signing out stops the event stream.
     ws_session_check_sec: float = Field(default=30, gt=0)
-    # This many failures in the window locks sign-in for that username (for an IP: 4 times this).
+    # This many failures in the window locks sign-in for a (client, username) pair; the name's
+    # shared ceiling is 10 times this, an IP's 20 times (features/auth/service.py).
     login_max_failures: int = Field(default=5, gt=0)
     login_window_sec: int = Field(default=15 * 60, gt=0)
 
@@ -151,15 +165,12 @@ class Settings(BaseSettings):
         return self
 
     def looks_deployed(self) -> bool:
-        """A broker on another machine, or a console served under a real name.
-
-        A compose service name (`mosquitto`, one label) and localhost count as development.
-        """
-        broker = self.mqtt_host.strip("[]").lower()
-        remote_broker = broker not in _LOCAL_HOSTS and ("." in broker or ":" in broker)
+        """A broker or a console on the internet. Local names, compose services and LAN
+        addresses count as development."""
         origin = urlsplit(self.public_origin).hostname if self.public_origin else None
-        public_console = origin is not None and origin.lower() not in _LOCAL_HOSTS
-        return remote_broker or public_console
+        return reaches_beyond_lan(self.mqtt_host) or (
+            origin is not None and reaches_beyond_lan(origin)
+        )
 
     @model_validator(mode="after")
     def _reviewed_kept_at_least_as_long(self) -> "Settings":

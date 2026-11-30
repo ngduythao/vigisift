@@ -165,7 +165,7 @@ Running it for real, behind a TLS reverse proxy:
 |---|---|
 | `SESSION_COOKIE_SECURE=true` (the default outside compose) | the session cookie is then `__Host-`, HTTPS-only |
 | `PUBLIC_ORIGIN=https://vigisift.example.com` | writes and the WebSocket must come from the console itself; proxies often rewrite `Host` |
-| `FORWARDED_ALLOW_IPS=<proxy address>` | uvicorn then takes the client IP from the proxy for login throttling; `*` only when nothing but the proxy can reach the api |
+| `FORWARDED_ALLOW_IPS=<proxy address>` | uvicorn then takes the client IP from the proxy for login throttling; `*` only when nothing but the proxy can reach the api and the proxy replaces `X-Forwarded-For` (Caddy does; nginx's `$proxy_add_x_forwarded_for` appends) |
 | `MQTT_PORT=8883`, `MQTT_TLS=true`, `MQTT_CA_FILE` | sites reach the centre's broker over the internet |
 | a new `MQTT_PASSWORD` (and in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it in a deployment |
 | each site's Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`; `tls.enabled: true` | the template shows both; VigiSift trusts a private CA with `FRIGATE_CA_FILE` |

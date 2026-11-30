@@ -53,9 +53,21 @@ INDEX_HTML = WEB_DIR / "index.html"
 
 def _inline_hashes(page: str, tag: str) -> list[str]:
     blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", page, flags=re.DOTALL)
+    # A tag with attributes (`<script type=module>`) wouldn't match, its hash would be missing,
+    # and the page would load blank: fail at startup instead.
+    if len(blocks) != len(re.findall(rf"<{tag}[\s>]", page)):
+        raise RuntimeError(f"index.html: every <{tag}> must be a plain inline block")
     return [
         f"'sha256-{base64.b64encode(hashlib.sha256(b.encode()).digest()).decode()}'" for b in blocks
     ]
+
+
+def _matches(if_none_match: str | None, etag: str) -> bool:
+    """RFC 9110 weak comparison: a list of tags, `W/` ignored, or `*`."""
+    if not if_none_match:
+        return False
+    tags = {tag.strip().removeprefix("W/") for tag in if_none_match.split(",")}
+    return "*" in tags or etag in tags
 
 
 def page_policy(page: str) -> str:
@@ -174,15 +186,6 @@ def create_app(
     app.include_router(assistant_router, dependencies=signed_in)
 
     @app.middleware("http")
-    async def security_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        return response
-
-    @app.middleware("http")
     async def same_origin_writes(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
@@ -196,6 +199,16 @@ def create_app(
             return JSONResponse({"detail": "cross_origin_request"}, status_code=403)
         return await call_next(request)
 
+    # Registered last, so it wraps the others: their own answers (a 403) get the headers too.
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
+
     @app.get("/healthz", include_in_schema=False)
     async def healthz(request: Request) -> JSONResponse:
         """For the container's health check: 503 while MQTT or the event bus is down."""
@@ -205,7 +218,7 @@ def create_app(
 
     # Read once and served from memory, with the policy hashed from these same bytes: a page
     # edited on disk without a restart can't drift from its hashes and go blank.
-    page = INDEX_HTML.read_text()
+    page = INDEX_HTML.read_text(encoding="utf-8")
     page_headers = {
         # no-cache: the browser always asks again (cheap, with an ETag), so after each
         # deploy no operator stays on the old UI.
@@ -216,7 +229,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     async def index(request: Request) -> Response:
-        if request.headers.get("if-none-match") == page_headers["ETag"]:
+        if _matches(request.headers.get("if-none-match"), page_headers["ETag"]):
             return Response(status_code=304, headers=page_headers)
         return HTMLResponse(page, headers=page_headers)
 

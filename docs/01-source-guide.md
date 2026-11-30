@@ -217,9 +217,9 @@ fires 50 parallel requests and demands exactly 5 password checks.
 
 Two more details worth noting:
 
-- **Count per (IP, username) pair**, plus separate ceilings for names and IPs. Counting by
-  name alone lets a stranger with 5 wrong entries lock out an on-duty operator; counting by
-  IP alone locks a whole center behind a NAT because one person mistyped.
+- **Count per (IP, username) pair**, plus separate ceilings for names and IPs, taken narrowest
+  first: an attempt refused by the pair never counts toward the name, so one client can't lock
+  an operator out. IPv6 counts by /64. A client that signed in before skips the name's ceiling.
 - **Sessions carry a "password generation" (epoch).** Resetting a password bumps the epoch, so a stolen
   cookie dies at once, with no waiting to expire. This is where server-side sessions beat JWTs.
 

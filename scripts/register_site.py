@@ -9,11 +9,10 @@ the DB, printed at the end: an MQTT user for the site's Frigate and its `mqtt.to
 
 import argparse
 import asyncio
-import ipaddress
 import sys
 from urllib.parse import urlsplit
 
-from vigisift.config import load_settings
+from vigisift.config import load_settings, reaches_beyond_lan
 from vigisift.domain.alert import SITE_ID
 from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.topics import frigate_topic_prefix
@@ -28,20 +27,10 @@ def _url(value: str) -> str:
 
 
 def cleartext_risk(api_url: str) -> bool:
-    """http:// to a host on another network: Frigate's password and token would cross in clear.
-
-    Loopback, private addresses and single-label names (compose services) stay on the machine
-    or the LAN.
-    """
+    """http:// to a host on the internet: Frigate's password and token would cross in clear."""
     parts = urlsplit(api_url)
-    if parts.scheme != "http" or not parts.hostname:
-        return False
     host = parts.hostname
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return "." in host and host != "localhost"
-    return not (address.is_loopback or address.is_private or address.is_link_local)
+    return parts.scheme == "http" and host is not None and reaches_beyond_lan(host)
 
 
 def _site_id(value: str) -> str:

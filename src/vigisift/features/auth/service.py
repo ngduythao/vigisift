@@ -27,6 +27,10 @@ class LoginPolicy:
     # stopped at its pair ceiling first, it can't lock out an on-duty operator's account.
     user_ceiling_factor: int = 10
     ip_ceiling_factor: int = 20
+    # A client that signed in to a name is "known" to it this long, and skips the name's
+    # shared ceiling (OWASP's "device cookie" idea, keyed by address): guessing spread over many
+    # addresses can then lock a name only for clients it has never seen sign in.
+    known_client_sec: int = 30 * 24 * 3600
 
 
 async def authenticate(
@@ -46,26 +50,30 @@ async def authenticate(
 
     The counters are taken one at a time, narrowest first, and an attempt refused by one never
     reaches the next. So one client hammering a name stops at the pair ceiling and adds only
-    `max_failures` to the name's shared count: it can't lock the operator out everywhere. Only
-    guessing spread over many addresses reaches the name's ceiling, and that's what it is for.
+    `max_failures` to the name's shared count. Guessing spread over many addresses reaches the
+    name's ceiling, but clients that signed in to the name before are let past it.
     """
     user = username.lower()
     client = client_key(client_ip)
-    limits = (
-        (f"pair:{client}|{user}", policy.max_failures),
-        (f"ip:{client}", policy.max_failures * policy.ip_ceiling_factor),
-        (f"user:{user}", policy.max_failures * policy.user_ceiling_factor),
-    )
+    pair, ip_key, user_key = f"pair:{client}|{user}", f"ip:{client}", f"user:{user}"
+    known = await attempts.knows(pair)
+    limits = [
+        (pair, policy.max_failures),
+        (ip_key, policy.max_failures * policy.ip_ceiling_factor),
+    ]
+    if not known:
+        limits.append((user_key, policy.max_failures * policy.user_ceiling_factor))
     for key, limit in limits:
         if await attempts.hit(key, policy.window_sec) > limit:
             raise TooManyAttemptsError
-    (pair, _), (ip_key, _), (user_key, _) = limits
     found = await repository.credentials(session, user)
     if not await verify_password(found[1] if found else None, password) or found is None:
         raise InvalidCredentialsError
     await attempts.reset(pair)
-    await attempts.release(user_key)
+    if not known:
+        await attempts.release(user_key)
     await attempts.release(ip_key)
+    await attempts.remember(pair, policy.known_client_sec)
     operator, _, epoch = found
     return operator, epoch
 
@@ -77,6 +85,9 @@ def client_key(client_ip: str) -> str:
         address = ipaddress.ip_address(client_ip)
     except ValueError:
         return client_ip
+    if address.version == 6 and address.ipv4_mapped is not None:
+        # An IPv4 client seen through a dual-stack socket (::ffff:a.b.c.d): count the IPv4.
+        return str(address.ipv4_mapped)
     if address.version == 6:
         return str(ipaddress.ip_network(f"{address}/64", strict=False))
     return str(address)

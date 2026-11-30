@@ -24,7 +24,7 @@ def test_an_empty_value_from_compose_counts_as_unset() -> None:
     ("mqtt_host", "public_origin"),
     [
         ("mqtt.example.com", None),
-        ("10.0.0.5", None),
+        ("8.8.8.8", None),
         ("mosquitto", "https://vigisift.example.com"),
     ],
 )
@@ -47,6 +47,11 @@ def test_the_dev_mqtt_password_is_refused_in_a_real_deployment(
         ("mosquitto", None),
         # The README's dev TLS recipe.
         ("mosquitto", "https://localhost:8443"),
+        ("host.docker.internal", None),
+        ("0:0:0:0:0:0:0:1", None),
+        ("192.168.1.5", "http://my-mac:8000"),
+        ("mosquitto", "https://vigisift.localhost"),
+        ("broker.tail1234.ts.net", None),
     ],
 )
 def test_the_dev_mqtt_password_is_fine_in_development(

@@ -231,3 +231,20 @@ def test_ipv6_clients_are_counted_by_their_64_block() -> None:
     assert client_key("2001:db8:1:2::1") != client_key("2001:db8:1:3::1")
     assert client_key("203.0.113.9") == "203.0.113.9"
     assert client_key("unknown") == "unknown"
+    # IPv4 through a dual-stack socket: each IPv4 still counts on its own.
+    assert client_key("::ffff:203.0.113.9") == "203.0.113.9"
+    assert client_key("::ffff:203.0.113.9") != client_key("::ffff:198.51.100.7")
+
+
+async def test_a_client_that_signed_in_before_gets_past_distributed_guessing(
+    app: FastAPI, runtime: Runtime
+) -> None:
+    """Guessing over many addresses can't lock a name for the operators who use it."""
+    assert await _try(runtime, "boss", PASSWORD, "198.51.100.7") == "in"
+    failures = runtime.settings.login_max_failures
+    for host in range(LoginPolicy(failures, 1).user_ceiling_factor + 2):
+        for _ in range(failures):
+            await _try(runtime, "boss", "guess", f"203.0.113.{host}")
+
+    assert await _try(runtime, "boss", PASSWORD, "198.51.100.7") == "in"
+    assert await _try(runtime, "boss", PASSWORD, "198.51.100.8") == "locked", "never seen before"

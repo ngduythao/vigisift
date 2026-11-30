@@ -36,6 +36,9 @@ REPO = "https://github.com/ngduythao/vigisift"
 # The demo is published to the internet: only the dev stack's sample site and seed devices
 # (scripts/seed.py) may go into it, never a real centre's cameras or devices.
 DEMO_SITES = ("demo",)
+# The template's sample cameras (deploy/frigate/config.template.yml): a real camera added to the
+# dev Frigate never reaches the demo.
+DEMO_CAMERAS = {"shop_aisle", "eval_cam"}
 DEMO_DEVICES = {"lamp-1", "fan-1", "plug-1"}
 
 BANNER = f"""<div id="demo-banner">
@@ -74,8 +77,12 @@ def _get(opener: urllib.request.OpenerDirector, url: str) -> Any:
 def capture(args: argparse.Namespace) -> None:
     allowed = set(args.site)
     opener = _opener(args.vigisift)
-    query = urllib.parse.urlencode({"since_minutes": 7 * 24 * 60, "limit": 200})
-    alerts = _get(opener, f"{args.vigisift}/alerts?{query}")
+    alerts = []
+    for site in sorted(allowed):
+        query = urllib.parse.urlencode(
+            {"since_minutes": 7 * 24 * 60, "limit": 200, "site_id": site}
+        )
+        alerts += _get(opener, f"{args.vigisift}/alerts?{query}")
     # A fresh start: a clip left from an earlier capture would be published unlisted.
     shutil.rmtree(DATA / "clips", ignore_errors=True)
     (DATA / "clips").mkdir(parents=True)
@@ -84,8 +91,8 @@ def capture(args: argparse.Namespace) -> None:
         if alert["ended_at"] is None or alert["severity"] != "alert":
             continue
         site, review = alert["site_id"], alert["review_id"]
-        if site not in allowed:
-            print(f"skipped {review}: site {site} isn't in --site")
+        if site not in allowed or alert["camera"] not in DEMO_CAMERAS:
+            print(f"skipped {review}: not a sample camera")
             continue
         quoted = f"{urllib.parse.quote(site)}/{urllib.parse.quote(review)}"
         clip = f"{args.vigisift}/alerts/{quoted}/clip"

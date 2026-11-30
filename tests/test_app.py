@@ -83,3 +83,19 @@ async def test_every_response_says_nosniff_and_no_referrer(anonymous: AsyncClien
 async def test_the_api_docs_are_off_by_default(anonymous: AsyncClient) -> None:
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert (await anonymous.get(path)).status_code == 404, path
+
+
+async def test_a_refused_cross_origin_write_carries_the_headers_too(anonymous: AsyncClient) -> None:
+    response = await anonymous.post(
+        "/auth/login", json={}, headers={"Origin": "https://evil.example"}
+    )
+
+    assert response.status_code == 403
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_a_weak_or_listed_etag_still_gets_a_304(anonymous: AsyncClient) -> None:
+    etag = (await anonymous.get("/")).headers["etag"]
+
+    for header in (f"W/{etag}", f'"other", {etag}', "*"):
+        assert (await anonymous.get("/", headers={"If-None-Match": header})).status_code == 304
