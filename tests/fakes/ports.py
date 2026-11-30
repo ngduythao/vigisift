@@ -1,7 +1,7 @@
 """A fake for each port: runs in memory, recording what it received for tests to check."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from vigisift.domain.boxes import ClipBoxes, FrameBoxes, TrackedBox
@@ -22,18 +22,29 @@ class FakeMqttClient:
         self.published: list[tuple[str, str]] = []
         self.options: list[tuple[int, bool]] = []
         self.subscriptions: list[Subscription] = []
+        self.connected = True
+        # Runs inside `publish`, to act like a device that answers at once.
+        self.on_publish: Callable[[str, str], None] | None = None
+
+    def is_connected(self) -> bool:
+        return self.connected
 
     def publish(self, topic: str, payload: str, qos: int = 0, retain: bool = False) -> None:
         self.published.append((topic, payload))
         self.options.append((qos, retain))
+        if self.on_publish is not None:
+            self.on_publish(topic, payload)
 
-    def subscribe(self, topic: str, handler: Handler, shared_group: str | None = None) -> None:
+    def subscribe(
+        self, topic: str, handler: Handler, shared_group: str | None = None, workers: int = 2
+    ) -> None:
         self.subscriptions.append(
-            Subscription(topic, handler, shared_group, asyncio.get_running_loop())
+            Subscription(topic, handler, shared_group, asyncio.get_running_loop(), workers)
         )
 
     def close(self) -> None:
-        pass
+        for subscription in self.subscriptions:
+            subscription.close()
 
     def deliver(self, topic: str, payload: str) -> None:
         """Simulate a device sending a message to the broker."""

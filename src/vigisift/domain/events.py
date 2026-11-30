@@ -13,3 +13,5 @@ class EventType(StrEnum):
     PRESENCE = "presence"
     COMMAND = "command"
     TELEMETRY = "telemetry"
+    # Events may have been lost (the event bus reconnected): reload everything.
+    RESYNC = "resync"

@@ -149,6 +149,32 @@ changes nothing, so a wide overlap does no harm.
 
 ---
 
+## Staying up when MQTT or Valkey misbehaves
+
+A full audit found three ways one fault stopped the realtime side for good while HTTP kept
+answering, so nothing looked wrong:
+
+- **One bad MQTT message.** paho re-raises an exception from a callback, and that ends its
+  network thread: the process hears nothing more until a restart. `infra/mqtt/client.py` drops
+  payloads over 64 KB or not UTF-8, catches everything in `_on_message`, and sets
+  `suppress_exceptions`. Each topic then has its own bounded queue served by a few workers on
+  the event loop, so the paho thread never waits and a device flooding telemetry can't hold up
+  the acks that settle commands (a full queue drops, with a warning). Processing is
+  at-most-once: reconcile backfills alerts and the sweep settles commands.
+- **A command published before its row was committed.** A device acking within milliseconds
+  found no row, and the command ended TIMED_OUT although it ran. `CommandService.send` commits,
+  then publishes. With the broker down it refuses (503) instead of queueing, and every command
+  carries `expires_at`, so a device never acts on one the console already gave up on.
+- **Valkey restarting.** The event listener ended on the first error and never came back.
+  `infra/cache/events.py` now reconnects with backoff and then sends the local consoles a
+  `resync` event (anything published meanwhile was lost), and publishing is best effort: a
+  verdict already committed isn't reported as a 500.
+
+`GET /healthz` (no sign-in) answers 503 while either connection is down, for the container's
+health check.
+
+---
+
 ## One identity per site
 
 Each site's Frigate signs in to Mosquitto with its own user and may write only under

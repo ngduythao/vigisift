@@ -28,3 +28,14 @@ async def test_the_font_is_public_because_the_sign_in_page_needs_it(anonymous: A
 
     assert response.status_code == 200
     assert response.content.startswith(b"wOF2")
+
+
+async def test_the_health_check_reports_mqtt_and_events(
+    anonymous: AsyncClient, mqtt: FakeMqttClient
+) -> None:
+    healthy = await anonymous.get("/healthz")
+    mqtt.connected = False
+    broker_down = await anonymous.get("/healthz")
+
+    assert healthy.status_code == 200 and healthy.json() == {"mqtt": True, "events": True}
+    assert broker_down.status_code == 503 and broker_down.json()["mqtt"] is False

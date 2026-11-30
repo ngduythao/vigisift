@@ -239,7 +239,9 @@ the design:
   Frigate's job; see [docs/02-open-source.md](docs/02-open-source.md) for what is reused
   and why.
 - **QoS 1 plus idempotency, not QoS 2.** Commands carry an id so devices drop duplicates; an
-  ack topic tells delivery apart from execution.
+  ack topic tells delivery apart from execution. A command is committed before it's published
+  (a fast ack must find it) and carries `expires_at` (Unix seconds): a device drops a command
+  that arrives later, so it never acts on one the console already reported missed.
 - **Valkey for speed, Postgres for truth.** Presence, cooldowns and budgets live in Valkey and
   can be lost; commands, events and LLM costs live in Postgres.
 - **Model output is untrusted.** Tool arguments the model produces are validated before

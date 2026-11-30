@@ -57,7 +57,13 @@ class Confirmations(Protocol):
 class EventBus(Protocol):
     """Push realtime events to every browser, whichever instance it's connected to."""
 
-    async def publish(self, event: Mapping[str, object]) -> None: ...
+    async def publish(self, event: Mapping[str, object]) -> None:
+        """Best effort: never raises, so a change already committed isn't reported as failed."""
+        ...
+
+    def is_connected(self) -> bool:
+        """Receiving events now (for the health check)."""
+        ...
 
 
 @dataclass(frozen=True)

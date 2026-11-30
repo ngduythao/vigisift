@@ -83,3 +83,19 @@ async def test_without_a_client_the_assistant_is_disabled(client: AsyncClient) -
     response = await client.post("/assistant/chat", json={"message": "hello"})
 
     assert response.status_code == 503
+
+
+async def test_a_confirmation_survives_the_broker_being_down(
+    assistant: tuple[AsyncClient, FakeAnthropicClient], mqtt: FakeMqttClient
+) -> None:
+    http, _ = assistant
+    events = _sse((await http.post("/assistant/chat", json={"message": "turn off the light"})).text)
+    confirmation = next(data for kind, data in events if kind == "confirmation")
+
+    mqtt.connected = False
+    refused = await http.post(f"/assistant/confirmations/{confirmation['id']}")
+    mqtt.connected = True
+    retried = await http.post(f"/assistant/confirmations/{confirmation['id']}")
+
+    assert refused.status_code == 503 and refused.json()["detail"] == "broker_unavailable"
+    assert retried.status_code == 200, "the operator can click again once the broker is back"

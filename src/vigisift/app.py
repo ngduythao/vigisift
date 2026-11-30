@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
 
@@ -52,7 +52,8 @@ def subscribe(runtime: Runtime) -> None:
     runtime.mqtt.subscribe(topics.TELEMETRY, partial(on_telemetry, runtime), SHARED_GROUP)
     runtime.mqtt.subscribe(topics.ACK, partial(on_ack, runtime), SHARED_GROUP)
     runtime.mqtt.subscribe(topics.FRIGATE_REVIEWS, partial(on_review, runtime), SHARED_GROUP)
-    runtime.mqtt.subscribe(topics.STATUS, partial(on_status, runtime))
+    # One worker: a device's online/offline must be applied in the order it was sent.
+    runtime.mqtt.subscribe(topics.STATUS, partial(on_status, runtime), workers=1)
 
 
 def background_jobs(runtime: Runtime) -> list[background.Job]:
@@ -76,40 +77,42 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(resolved)
-        await apply_schema(engine)
-        redis = bootstrap.build_redis(resolved)
-        hub = TelemetryHub()
-        events = RedisEventBus(redis, hub.publish, resolved.events_channel)
-        listener = asyncio.create_task(events.run())
-        await events.wait_ready()
-        runtime = bootstrap.build_runtime(
-            resolved,
-            engine,
-            redis,
-            hub,
-            events,
-            mqtt=mqtt,
-            frigate=frigate,
-            chat_model=chat_model,
-            rule_picker=rule_picker,
-            clip_boxer=clip_boxer,
-        )
-        app.state.runtime = runtime
-        subscribe(runtime)
-        jobs = background.start(background_jobs(runtime))
-        try:
-            yield
-        finally:
-            await background.stop([*jobs, listener])
-            runtime.mqtt.close()
-            await runtime.frigate.aclose()
+        # Each resource is closed on the way out, in reverse order, even if starting a later
+        # one failed or closing another raised.
+        async with AsyncExitStack() as stack:
+            engine = create_engine(resolved)
+            stack.push_async_callback(engine.dispose)
+            await apply_schema(engine)
+            redis = bootstrap.build_redis(resolved)
+            stack.push_async_callback(redis.aclose)
+            hub = TelemetryHub()
+            events = RedisEventBus(redis, hub.publish, resolved.events_channel)
+            listener = asyncio.create_task(events.run(), name="events")
+            stack.push_async_callback(background.stop, [listener])
+            await events.wait_ready()
+            runtime = bootstrap.build_runtime(
+                resolved,
+                engine,
+                redis,
+                hub,
+                events,
+                mqtt=mqtt,
+                frigate=frigate,
+                chat_model=chat_model,
+                rule_picker=rule_picker,
+                clip_boxer=clip_boxer,
+            )
+            stack.push_async_callback(runtime.frigate.aclose)
             if runtime.rule_picker is not None:
-                await runtime.rule_picker.aclose()
+                stack.push_async_callback(runtime.rule_picker.aclose)
             if runtime.clip_boxer is not None:
-                runtime.clip_boxer.close()
-            await redis.aclose()
-            await engine.dispose()
+                stack.callback(runtime.clip_boxer.close)
+            stack.callback(runtime.mqtt.close)
+            app.state.runtime = runtime
+            subscribe(runtime)
+            jobs = background.start(background_jobs(runtime))
+            stack.push_async_callback(background.stop, jobs)
+            yield
 
     app = FastAPI(title="VigiSift", lifespan=lifespan)
     # Sign-in is the only open door; every other route needs a signed-in operator.
@@ -137,6 +140,13 @@ def create_app(
         ):
             return JSONResponse({"detail": "cross_origin_request"}, status_code=403)
         return await call_next(request)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz(request: Request) -> JSONResponse:
+        """For the container's health check: 503 while MQTT or the event bus is down."""
+        runtime: Runtime = request.app.state.runtime
+        checks = {"mqtt": runtime.mqtt.is_connected(), "events": runtime.events.is_connected()}
+        return JSONResponse(checks, status_code=200 if all(checks.values()) else 503)
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

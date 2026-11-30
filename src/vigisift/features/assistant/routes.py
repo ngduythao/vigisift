@@ -53,11 +53,15 @@ async def confirm(
     confirmation_id: str, runtime: RuntimeDep, session: SessionDep
 ) -> CommandResponse:
     """The user clicked confirm: only now is the command actually sent to the device."""
+    # Checked before taking the confirmation, which is single-use: with the broker down the
+    # operator can click again once it's back.
+    if not runtime.mqtt.is_connected():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="broker_unavailable")
     pending = await runtime.confirmations.take(confirmation_id)
     if pending is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="confirmation_not_found_or_expired")
     return await submit_command(
-        CommandService(session, runtime.mqtt),
+        CommandService(session, runtime.mqtt, runtime.settings.command_timeout_sec),
         pending.device_id,
         pending.action,
         f"assistant-{confirmation_id}",
