@@ -167,6 +167,7 @@ Running it for real, behind a TLS reverse proxy:
 | `PUBLIC_ORIGIN=https://vigisift.example.com` | writes and the WebSocket must come from the console itself; proxies often rewrite `Host` |
 | `FORWARDED_ALLOW_IPS=<proxy address>` | uvicorn then takes the client IP from the proxy for login throttling; `*` only when nothing but the proxy can reach the api |
 | `MQTT_PORT=8883`, `MQTT_TLS=true`, `MQTT_CA_FILE` | sites reach the centre's broker over the internet |
+| a new `MQTT_PASSWORD` (and in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it in a deployment |
 | each site's Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`; `tls.enabled: true` | the template shows both; VigiSift trusts a private CA with `FRIGATE_CA_FILE` |
 
 Try it all on the dev stack with a private CA:
@@ -208,7 +209,14 @@ ASSISTANT_ENABLED=true ASSISTANT_PROVIDER=anthropic make run
 
 The passwords in `compose.yml`, `deploy/mediamtx/mediamtx.yml` and `deploy/mosquitto/passwd` are
 well-known development defaults, and those services listen on 127.0.0.1 only. Replace them before
-running anywhere else.
+running anywhere else. VigiSift refuses to start with the development MQTT password once it looks
+deployed (a broker on another machine, or `PUBLIC_ORIGIN` on a real name): set a new password in
+`deploy/mosquitto/passwd` (`mosquitto_passwd`) and in `MQTT_PASSWORD`.
+
+The console page is served with a Content-Security-Policy that allows only its own inline script
+and style (by hash) and forbids framing. FastAPI's `/docs`, `/redoc` and `/openapi.json` are off
+unless `API_DOCS=true`. `scripts/register_site.py` warns when a site's Frigate API is plain http to
+another network, since VigiSift signs in to it with a password.
 
 ## Responsible use
 
@@ -221,6 +229,9 @@ the design:
   intent from appearance, clothing, age, gender or ethnicity. Face recognition stays off.
 - **Use video you may use.** Follow local privacy and workplace law. Test with public or self-recorded
   video, and don't use workplace footage without written consent. No footage is committed here.
+- **Know where the text goes.** With the default local models nothing leaves the site. With
+  `ASSISTANT_PROVIDER=anthropic`, or the MCP server under a cloud-hosted client, the alert
+  summaries the assistant reads (descriptions of people) are sent to that provider.
 
 ## Design decisions
 

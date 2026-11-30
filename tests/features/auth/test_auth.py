@@ -12,6 +12,13 @@ from vigisift.domain.operator import Role
 from vigisift.features.auth import repository
 from vigisift.features.auth.origin import same_origin
 from vigisift.features.auth.passwords import hash_password
+from vigisift.features.auth.service import (
+    InvalidCredentialsError,
+    LoginPolicy,
+    TooManyAttemptsError,
+    authenticate,
+    client_key,
+)
 from vigisift.runtime import Runtime
 
 # The only paths open to people who aren't signed in.
@@ -184,3 +191,43 @@ def test_behind_a_proxy_origin_is_compared_with_the_public_origin(
 ) -> None:
     """The proxy changes Host to api:8000; the browser's Origin is what can be trusted."""
     assert same_origin(origin, None, "api:8000", "https://hub.example.com") is allowed
+
+
+async def _try(runtime: Runtime, username: str, password: str, ip: str) -> str:
+    policy = LoginPolicy(runtime.settings.login_max_failures, runtime.settings.login_window_sec)
+    async with runtime.session() as session:
+        try:
+            await authenticate(session, runtime.login_attempts, policy, username, password, ip)
+        except TooManyAttemptsError:
+            return "locked"
+        except InvalidCredentialsError:
+            return "wrong"
+    return "in"
+
+
+async def test_one_stranger_cannot_lock_an_operator_out_from_everywhere(
+    app: FastAPI, runtime: Runtime
+) -> None:
+    """Refused attempts used to count against the name too: 51 from one address locked it."""
+    for _ in range(60):
+        await _try(runtime, "boss", "guess", "203.0.113.9")
+
+    assert await _try(runtime, "boss", PASSWORD, "198.51.100.7") == "in"
+
+
+async def test_guessing_spread_over_many_addresses_still_locks_the_name(
+    app: FastAPI, runtime: Runtime
+) -> None:
+    failures = runtime.settings.login_max_failures
+    for host in range(LoginPolicy(failures, 1).user_ceiling_factor):
+        for _ in range(failures):
+            await _try(runtime, "boss", "guess", f"203.0.113.{host}")
+
+    assert await _try(runtime, "boss", PASSWORD, "198.51.100.7") == "locked"
+
+
+def test_ipv6_clients_are_counted_by_their_64_block() -> None:
+    assert client_key("2001:db8:1:2:aaaa::1") == client_key("2001:db8:1:2:bbbb::9")
+    assert client_key("2001:db8:1:2::1") != client_key("2001:db8:1:3::1")
+    assert client_key("203.0.113.9") == "203.0.113.9"
+    assert client_key("unknown") == "unknown"

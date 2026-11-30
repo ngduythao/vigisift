@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -7,6 +8,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # assistant and the offline eval. One copy loaded in Ollama serves them all. The Frigate
 # template (deploy/frigate/config.template.yml) and .env.example name it too: change all three.
 DEFAULT_VLM_MODEL = "qwen3-vl:8b-instruct"
+
+# The MQTT password committed in deploy/mosquitto/passwd for development. Fine on a laptop, where
+# the broker listens on 127.0.0.1 only; anywhere real it lets anyone command every device.
+DEV_MQTT_PASSWORD = "vigisift"
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class FrigateCredential(BaseModel):
@@ -92,6 +98,10 @@ class Settings(BaseSettings):
     # A site not listed here is called without sign-in (internal port 5000 only).
     frigate_credentials: dict[str, FrigateCredential] = Field(default_factory=dict)
 
+    # FastAPI's /docs, /redoc and /openapi.json. Off by default: they list every route to anyone
+    # who can reach the api, and the docs pages load Swagger from a CDN.
+    api_docs: bool = False
+
     # Operator session: expires after being idle too long (long enough for a shift),
     # and even while active doesn't live past `session_max_age_sec`.
     session_ttl_sec: int = Field(default=12 * 3600, gt=0)
@@ -129,6 +139,27 @@ class Settings(BaseSettings):
     def _empty_is_unset(cls, value: object) -> object:
         # compose passes `${PUBLIC_ORIGIN:-}` as an empty string when it isn't set.
         return None if value == "" else value
+
+    @model_validator(mode="after")
+    def _no_dev_mqtt_password_in_a_real_deployment(self) -> "Settings":
+        if self.mqtt_password == DEV_MQTT_PASSWORD and self.looks_deployed():
+            raise ValueError(
+                "MQTT_PASSWORD is the development password from deploy/mosquitto/passwd: set a "
+                "new one in that file and here before running beyond this machine (README, "
+                '"Running it for real")'
+            )
+        return self
+
+    def looks_deployed(self) -> bool:
+        """A broker on another machine, or a console served under a real name.
+
+        A compose service name (`mosquitto`, one label) and localhost count as development.
+        """
+        broker = self.mqtt_host.strip("[]").lower()
+        remote_broker = broker not in _LOCAL_HOSTS and ("." in broker or ":" in broker)
+        origin = urlsplit(self.public_origin).hostname if self.public_origin else None
+        public_console = origin is not None and origin.lower() not in _LOCAL_HOSTS
+        return remote_broker or public_console
 
     @model_validator(mode="after")
     def _reviewed_kept_at_least_as_long(self) -> "Settings":
