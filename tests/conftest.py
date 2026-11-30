@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # so they must not touch data from an app run by hand or from `make demo`.
 TEST_DATABASE = "vigisift_test"
 DATABASE_URL = f"postgresql+asyncpg://postgres:postgres@127.0.0.1:5434/{TEST_DATABASE}"
-REDIS_URL = "redis://127.0.0.1:6380/15"
+REDIS_URL = "redis://:vigisift-dev@127.0.0.1:6380/15"
 EVENTS_CHANNEL = "vigisift:test-events"
 
 # A sample Frigate site. The addresses needn't be real: tests don't call Frigate.

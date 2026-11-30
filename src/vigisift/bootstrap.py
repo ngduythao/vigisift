@@ -86,7 +86,13 @@ def build_chat_model(settings: Settings) -> ChatModel | None:
     # The agent streams text to the client as it arrives, so with_retry can't wrap
     # a whole turn (half a sentence already sent can't be "retried"). Let the SDK
     # retry at connection open, before any byte comes back.
-    return AnthropicChatModel(anthropic.AsyncAnthropic(max_retries=2), settings.assistant_model)
+    key = settings.anthropic_api_key
+    return AnthropicChatModel(
+        anthropic.AsyncAnthropic(
+            api_key=key.get_secret_value() if key is not None else None, max_retries=2
+        ),
+        settings.assistant_model,
+    )
 
 
 def build_clip_boxer(settings: Settings) -> ClipBoxer | None:
