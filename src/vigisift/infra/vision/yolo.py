@@ -22,7 +22,8 @@ import av
 import numpy as np
 import onnxruntime as ort
 
-from vigisift.domain.boxes import ClipBoxes, Detection, track_clip
+from vigisift.domain.boxes import ClipBoxes, Detection
+from vigisift.infra.vision.tracking import track_clip
 from vigisift.ports.vision import ClipUnreadableError
 
 ort.disable_telemetry_events()
@@ -30,8 +31,12 @@ ort.disable_telemetry_events()
 # COCO-80 class index → label, for the objects that matter at a shop counter: people, and
 # the bags goods disappear into. Everything else (chairs, bottles, ...) would only clutter.
 LABELS = {0: "person", 24: "backpack", 26: "handbag", 28: "suitcase"}
-# Bags score lower than people (docs/03-eval.md run 15), so they get a lower bar.
-MIN_SCORE = {"person": 0.4, "backpack": 0.3, "handbag": 0.3, "suitcase": 0.3}
+# ByteTrack's `track_thresh` per label (infra/vision/tracking.py): above it a detection is
+# confident, and a new track needs 0.1 more. Bags score lower than people (docs/03-eval.md
+# run 15), so they get a lower bar.
+TRACK_SCORE = {"person": 0.4, "backpack": 0.3, "handbag": 0.3, "suitcase": 0.3}
+# Fainter boxes, down to ByteTrack's 0.1, only continue tracks: a half-hidden person keeps a box.
+FAINT_SCORE = 0.1
 NMS_IOU = 0.45
 _PAD = 114  # the grey YOLO is trained to see as "no image" around a letterboxed frame
 
@@ -88,7 +93,7 @@ def detections_from_output(
     scores = rows[np.arange(len(rows)), 4 + classes]
     found: list[Detection] = []
     for index, label in LABELS.items():
-        mask = (classes == index) & (scores >= MIN_SCORE[label])
+        mask = (classes == index) & (scores >= FAINT_SCORE)
         if not mask.any():
             continue
         cx, cy, w, h = rows[mask, :4].T
@@ -194,7 +199,7 @@ class YoloClipBoxer:
             analysed.append((frame.t, self.detect(frame)))
         if not analysed:
             raise ClipUnreadableError("no frames")
-        return track_clip(*size, self._step, analysed)
+        return track_clip(*size, self._step, analysed, track_score=TRACK_SCORE)
 
     async def boxes(self, clip: bytes) -> ClipBoxes:
         return await asyncio.get_running_loop().run_in_executor(

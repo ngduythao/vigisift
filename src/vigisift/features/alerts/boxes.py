@@ -16,9 +16,9 @@ from vigisift.runtime import Runtime
 
 log = logging.getLogger(__name__)
 
-# Bump when the model, thresholds or JSON shape change, so cached boxes from before are
-# not served for the 7 days they would otherwise live.
-CACHE_VERSION = "v1"
+# Bump when the model, thresholds, tracker or JSON shape change, so cached boxes from before
+# are not served for the 7 days they would otherwise live. v2: IDs kept through occlusion.
+CACHE_VERSION = "v2"
 # Clips waiting for the detector, beyond which a new one is turned away (the page then plays
 # it without boxes) rather than queueing behind work nobody may still be looking at.
 MAX_WAITING = 4
