@@ -1,11 +1,14 @@
 import asyncio
+import base64
+import hashlib
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from vigisift import background, bootstrap
@@ -46,6 +49,49 @@ SHARED_GROUP = "vigisift"
 
 WEB_DIR = Path(__file__).with_name("web")
 INDEX_HTML = WEB_DIR / "index.html"
+
+
+def _inline_hashes(page: str, tag: str) -> list[str]:
+    blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", page, flags=re.DOTALL)
+    # A tag with attributes (`<script type=module>`) wouldn't match, its hash would be missing,
+    # and the page would load blank: fail at startup instead.
+    if len(blocks) != len(re.findall(rf"<{tag}[\s>]", page)):
+        raise RuntimeError(f"index.html: every <{tag}> must be a plain inline block")
+    return [
+        f"'sha256-{base64.b64encode(hashlib.sha256(b.encode()).digest()).decode()}'" for b in blocks
+    ]
+
+
+def _matches(if_none_match: str | None, etag: str) -> bool:
+    """RFC 9110 weak comparison: a list of tags, `W/` ignored, or `*`."""
+    if not if_none_match:
+        return False
+    tags = {tag.strip().removeprefix("W/") for tag in if_none_match.split(",")}
+    return "*" in tags or etag in tags
+
+
+def page_policy(page: str) -> str:
+    """The Content-Security-Policy for the console page.
+
+    The page is one file with its script and style inline, so they're allowed by hash, not by
+    'unsafe-inline': injected markup could run nothing. Everything else comes from this origin,
+    the clip plays from a blob: URL, and no other site may frame the page (clickjacking the
+    verdict or confirm buttons).
+    """
+    return "; ".join(
+        [
+            "default-src 'self'",
+            f"script-src {' '.join(_inline_hashes(page, 'script'))}",
+            f"style-src {' '.join(_inline_hashes(page, 'style'))}",
+            "img-src 'self' data: blob:",
+            "media-src 'self' blob:",
+            "connect-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+        ]
+    )
 
 
 def subscribe(runtime: Runtime) -> None:
@@ -117,7 +163,16 @@ def create_app(
             stack.push_async_callback(background.stop, jobs)
             yield
 
-    app = FastAPI(title="VigiSift", lifespan=lifespan)
+    # The API's own docs pages load Swagger from a CDN and describe every route to anyone:
+    # off unless asked for (API_DOCS=true).
+    docs = resolved.api_docs
+    app = FastAPI(
+        title="VigiSift",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     # Sign-in is the only open door; every other route needs a signed-in operator.
     # The WebSocket checks inside its route (a dependency can't return 401 there).
     app.include_router(auth_router)
@@ -144,6 +199,16 @@ def create_app(
             return JSONResponse({"detail": "cross_origin_request"}, status_code=403)
         return await call_next(request)
 
+    # Registered last, so it wraps the others: their own answers (a 403) get the headers too.
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
+
     @app.get("/healthz", include_in_schema=False)
     async def healthz(request: Request) -> JSONResponse:
         """For the container's health check: 503 while MQTT or the event bus is down."""
@@ -151,11 +216,22 @@ def create_app(
         checks = {"mqtt": runtime.mqtt.is_connected(), "events": runtime.events.is_connected()}
         return JSONResponse(checks, status_code=200 if all(checks.values()) else 503)
 
-    @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
+    # Read once and served from memory, with the policy hashed from these same bytes: a page
+    # edited on disk without a restart can't drift from its hashes and go blank.
+    page = INDEX_HTML.read_text(encoding="utf-8")
+    page_headers = {
         # no-cache: the browser always asks again (cheap, with an ETag), so after each
         # deploy no operator stays on the old UI.
-        return FileResponse(INDEX_HTML, headers={"Cache-Control": "no-cache"})
+        "Cache-Control": "no-cache",
+        "ETag": f'"{hashlib.sha256(page.encode()).hexdigest()[:32]}"',
+        "Content-Security-Policy": page_policy(page),
+    }
+
+    @app.get("/", include_in_schema=False)
+    async def index(request: Request) -> Response:
+        if _matches(request.headers.get("if-none-match"), page_headers["ETag"]):
+            return Response(status_code=304, headers=page_headers)
+        return HTMLResponse(page, headers=page_headers)
 
     # Public because the sign-in page needs them too. Bundled, not loaded from a
     # CDN, so sites with restricted internet get them and nothing calls out.

@@ -32,7 +32,7 @@ test:
 check: lint typecheck test
 
 run:
-	uv run uvicorn --factory vigisift.app:create_app --reload
+	uv run uvicorn --factory vigisift.app:create_app --reload --reload-include '*.html'
 
 # Don't overwrite: Frigate keeps the camera rules VigiSift pushed in this file.
 frigate-config:
