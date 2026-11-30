@@ -1084,6 +1084,13 @@ function setLive(on) {
   $("live").classList.toggle("on", on);
 }
 
+// After a gap in the event stream (a reconnect, or the server's own `resync`), anything may
+// have changed.
+function reloadAll() {
+  later("queue", loadQueue); later("history", loadHistory); later("metrics", loadMetrics);
+  later("devices", loadDevices);
+}
+
 let socket;
 let retryMs = 1000;
 function connectEvents() {
@@ -1101,6 +1108,7 @@ function connectEvents() {
     } else if (event.type === "presence") { log(`${event.device_id} is ${event.state}`); later("devices", loadDevices); }
     else if (event.type === "command") { log(`command ${event.command_id.slice(0, 8)} ${event.status}`); later("devices", loadDevices); }
     else if (event.type === "telemetry") { later("devices", loadDevices); }
+    else if (event.type === "resync") { log("events may have been missed; reloading"); reloadAll(); }
   };
   // Reconnect on a lost connection, backing off to 30 seconds so a failing
   // server isn't flooded. If the session expired, the next API call returns to sign-in.
@@ -1109,7 +1117,7 @@ function connectEvents() {
     setTimeout(() => {
       if ($("app").hidden) return;
       connectEvents();
-      later("queue", loadQueue);
+      reloadAll();
     }, retryMs);
     retryMs = Math.min(retryMs * 2, 30000);
   };

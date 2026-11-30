@@ -17,6 +17,7 @@ from vigisift.runtime import Runtime
 # The only paths open to people who aren't signed in.
 PUBLIC = {
     "/",
+    "/healthz",
     "/auth/login",
     "/auth/logout",
     "/openapi.json",
