@@ -17,7 +17,7 @@ async def test_an_unknown_tool_is_an_error_not_a_crash(toolbox: Toolbox) -> None
 async def test_list_devices_reports_heartbeat_separately_from_state(runtime: Runtime) -> None:
     presence = FakePresence()
     await presence.touch("lamp-1")
-    tools = Toolbox(runtime.session, presence, runtime.confirmations)
+    tools = Toolbox(runtime.session, presence, runtime.confirmations, operator_id=1)
 
     devices = {d["id"]: d for d in json.loads((await tools.run("list_devices", {})).content)}
 
@@ -41,3 +41,12 @@ async def test_alert_arguments_are_bounded(toolbox: Toolbox) -> None:
     outcome = await toolbox.run("get_recent_alerts", {"since_minutes": 99999})
 
     assert outcome.is_error
+
+
+async def test_without_an_operator_no_command_can_be_proposed(runtime: Runtime) -> None:
+    """The MCP server has no signed-in operator: nobody could ever confirm its command."""
+    tools = Toolbox(runtime.session, FakePresence(), runtime.confirmations)
+
+    outcome = await tools.run("send_command", {"device_id": "lamp-1", "action": "OFF"})
+
+    assert outcome.is_error and outcome.confirmation is None

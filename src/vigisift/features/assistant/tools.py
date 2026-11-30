@@ -99,9 +99,8 @@ def _error(message: str) -> ToolOutcome:
 class Toolbox:
     """Runs tools for the model. The model only PROPOSES calls; everything real happens here.
 
-    This home is a single household, so there's no concept of users yet. In a multi-household
-    system identity must come from the authenticated session and be passed in here, never
-    taken from model-generated arguments.
+    Who is asking comes from the signed-in session (`operator_id`), never from the model's
+    arguments: a proposed command waits for that operator's own click.
     """
 
     def __init__(
@@ -109,14 +108,18 @@ class Toolbox:
         session: SessionScope,
         presence: Presence,
         confirmations: Confirmations,
+        operator_id: int | None = None,
     ) -> None:
         self._session = session
         self._presence = presence
         self._confirmations = confirmations
+        # Whose chat this is: a proposed command waits for THIS operator's click. None (the MCP
+        # server) can't propose commands, since nobody could ever confirm them.
+        self._operator_id = operator_id
 
     @classmethod
-    def from_runtime(cls, runtime: Runtime) -> "Toolbox":
-        return cls(runtime.session, runtime.presence, runtime.confirmations)
+    def from_runtime(cls, runtime: Runtime, operator_id: int) -> "Toolbox":
+        return cls(runtime.session, runtime.presence, runtime.confirmations, operator_id)
 
     async def run(self, name: str, raw_input: Any) -> ToolOutcome:
         args = raw_input or {}
@@ -151,12 +154,14 @@ class Toolbox:
             )
 
     async def _propose_command(self, args: CommandArgs) -> ToolOutcome:
+        if self._operator_id is None:
+            return _error("commands can only be sent from the VigiSift console")
         async with self._session() as session:
             name = await repository.device_name(session, args.device_id)
         if name is None:
             return _error(f"no device {args.device_id}")
         confirmation_id = await self._confirmations.create(
-            PendingCommand(args.device_id, DeviceState(args.action))
+            PendingCommand(args.device_id, DeviceState(args.action)), self._operator_id
         )
         summary = f"{'Turn on' if args.action == 'ON' else 'Turn off'} {name} ({args.device_id})"
         return ToolOutcome(

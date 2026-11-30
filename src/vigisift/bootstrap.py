@@ -83,9 +83,9 @@ def build_chat_model(settings: Settings) -> ChatModel | None:
         return None
     if settings.assistant_provider == "ollama":
         return OllamaChatModel(settings.ollama_model, settings.ollama_host)
-    # The agent streams text to the client as it arrives, so with_retry can't wrap
-    # a whole turn (half a sentence already sent can't be "retried"). Let the SDK
-    # retry at connection open, before any byte comes back.
+    # The agent streams text to the client as it arrives, so a whole turn can't be retried
+    # (half a sentence already sent can't be taken back). The SDK retries at connection open,
+    # before any byte comes back.
     key = settings.anthropic_api_key
     return AnthropicChatModel(
         anthropic.AsyncAnthropic(

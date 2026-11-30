@@ -4,10 +4,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import anyio
+
 from vigisift.domain.usage import LlmUsage
 from vigisift.features.assistant.tools import TOOLS, Toolbox
 from vigisift.ports.cache import TokenBudget
-from vigisift.ports.llm import ChatModel, Entry, ModelTurn, ToolResult
+from vigisift.ports.llm import ChatModel, ChatUnavailableError, Entry, ModelTurn, ToolResult
 
 SYSTEM_PROMPT = """You are the assistant for a multi-site system of devices and security cameras.
 
@@ -65,19 +67,33 @@ class Agent:
                 return
 
             turn: ModelTurn | None = None
-            async for item in self._model.stream(SYSTEM_PROMPT, transcript, TOOLS):
-                if isinstance(item, str):
-                    yield AgentEvent("text", {"text": item})
-                else:
-                    turn = item
+            streamed: list[str] = []
+            # A provider error before any answer came back (refused connection, 429, 5xx after
+            # the SDK's retries) wasn't billed: nothing to estimate then.
+            unbilled = False
+            try:
+                async for item in self._model.stream(SYSTEM_PROMPT, transcript, TOOLS):
+                    if isinstance(item, str):
+                        streamed.append(item)
+                        yield AgentEvent("text", {"text": item})
+                    else:
+                        turn = item
+            except ChatUnavailableError:
+                unbilled = not streamed
+                raise
+            finally:
+                # Paid for even when the answer never finished: the browser closed the stream
+                # (which cancels this generator), or the provider failed midway. Shielded, or
+                # the cancellation would cancel the accounting too; with a deadline, so a hung
+                # Valkey can't hold the request (or shutdown) forever.
+                with anyio.CancelScope(shield=True, deadline=anyio.current_time() + 10):
+                    if turn is not None:
+                        await self._settle(turn.usage)
+                    elif not unbilled:
+                        await self._settle(_estimate(self._model.name, transcript, streamed))
             if turn is None:
                 yield AgentEvent("error", {"message": "The model returned no turn."})
                 return
-
-            if turn.usage is not None:
-                await self._on_usage(turn.usage)
-                if self._model.paid:
-                    await self._budget.spend(turn.usage.total_tokens)
             transcript.append(turn)
 
             if turn.stop == "refusal":
@@ -107,3 +123,20 @@ class Agent:
                 ]
             )
         yield AgentEvent("error", {"message": "Too many turns, stopping to avoid a loop."})
+
+    async def _settle(self, usage: tuple[LlmUsage, ...]) -> None:
+        """Count a turn's tokens: the budget first (it's what stops spending), then the ledger."""
+        if self._model.paid:
+            await self._budget.spend(sum(hop.total_tokens for hop in usage))
+        for hop in usage:
+            await self._on_usage(hop)
+
+
+def _estimate(model: str, transcript: list[Entry], streamed: list[str]) -> tuple[LlmUsage, ...]:
+    """A turn cut short reports no usage: about 4 characters a token, from what was sent and
+    what came back. Rough, but an answer abandoned midway is no longer free."""
+    sent = len(SYSTEM_PROMPT) + len(json.dumps(TOOLS)) + sum(len(str(e)) for e in transcript)
+    received = sum(len(text) for text in streamed)
+    return (
+        LlmUsage(model=model, input_tokens=sent // 4, output_tokens=received // 4, estimated=True),
+    )

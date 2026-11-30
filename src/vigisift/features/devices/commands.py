@@ -29,6 +29,11 @@ class BrokerUnavailableError(Exception):
     device long after the console reported it missed."""
 
 
+class IdempotencyKeyReusedError(Exception):
+    """The key already names a command for another device or action: a client bug. Answering
+    with the old command would report it as this one."""
+
+
 @dataclass(frozen=True)
 class Command:
     command_id: str
@@ -79,7 +84,7 @@ class CommandService:
         """
         existing = await self._find(_BY_KEY, {"key": idempotency_key})
         if existing is not None:
-            return existing
+            return _same_request(existing, device_id, action)
         if not self._mqtt.is_connected():
             raise BrokerUnavailableError
 
@@ -113,7 +118,7 @@ class CommandService:
             winner = await self._find(_BY_KEY, {"key": idempotency_key})
             if winner is None:
                 raise
-            return winner
+            return _same_request(winner, device_id, action)
 
         # QoS 1: the broker holds and redelivers until the device gets it. In exchange it
         # can deliver twice, so the payload carries command_id for the device to skip the
@@ -181,6 +186,12 @@ class CommandService:
     ) -> Command | None:
         rows = await self._session.execute(query, params)
         return next((_command(row, duplicate) for row in rows), None)
+
+
+def _same_request(command: Command, device_id: str, action: DeviceState) -> Command:
+    if (command.device_id, command.action) != (device_id, action):
+        raise IdempotencyKeyReusedError
+    return command
 
 
 def _command(row: Row[Any], duplicate: bool = False) -> Command:

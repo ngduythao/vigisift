@@ -45,7 +45,8 @@ Dependencies only point inward: `domain` ← `ports` ← `features`, while `infr
 
 Preventing duplicate commands here has **two layers**:
 
-1. Application: `SELECT ... WHERE idempotency_key = ?` then return the old record
+1. Application: `SELECT ... WHERE idempotency_key = ?` then return the old record (a 409 if the
+   key was used for another device or action)
 2. Database: `idempotency_key TEXT NOT NULL UNIQUE`
 
 Tried breaking them and recorded the results:
