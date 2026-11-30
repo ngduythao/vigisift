@@ -20,7 +20,8 @@ _spec.loader.exec_module(register_site)
         ("http://192.168.1.20:5000", False),
         ("https://shop.example.com", False),
         ("http://shop.example.com:5000", True),
-        ("http://203.0.113.5:5000", True),
+        # Python counts the documentation ranges (203.0.113.0/24) as private: a real address.
+        ("http://8.8.8.8:5000", True),
     ],
 )
 def test_plain_http_to_another_network_is_flagged(api_url: str, risky: bool) -> None:
