@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy import text
@@ -32,18 +33,28 @@ class Telemetry(BaseModel):
         return self
 
 
-async def store_telemetry(session: AsyncSession, device_id: str, telemetry: Telemetry) -> bool:
+class Stored(Enum):
+    UNKNOWN_DEVICE = "unknown_device"
+    # Kept, but the device is OFFLINE: not a sign of life (see `store_telemetry`).
+    WHILE_OFFLINE = "while_offline"
+    LIVE = "live"
+
+
+async def store_telemetry(session: AsyncSession, device_id: str, telemetry: Telemetry) -> Stored:
     """Record telemetry and update the device state (unless the device is OFFLINE).
 
     Unknown devices are **ignored, not created**: a mistyped topic would spawn a
     ghost device, and later nobody would know where it came from.
+
+    Only the status topic brings a device back from OFFLINE. Telemetry sent just before a
+    device died can be handled after the broker's "offline" (another instance, a queue);
+    letting it through would show a dead device as ON for good. It is still stored: when the
+    device's `online` arrives (a device reconnecting often reports before announcing itself),
+    the status handler takes the state from it (`presence.apply_status`).
     """
     current = await repository.lock_state(session, device_id)
     if current is None:
-        return False
-    # Only the status topic brings a device back from OFFLINE. Telemetry sent just before a
-    # device died can be handled after the broker's "offline" (another instance, a queue);
-    # letting it through would show a dead device as ON for good.
+        return Stored.UNKNOWN_DEVICE
     if current != DeviceState.OFFLINE:
         await repository.set_state(session, device_id, telemetry.state)
     await session.execute(
@@ -53,7 +64,7 @@ async def store_telemetry(session: AsyncSession, device_id: str, telemetry: Tele
         ),
         {"id": device_id, "payload": telemetry.model_dump_json()},
     )
-    return True
+    return Stored.WHILE_OFFLINE if current == DeviceState.OFFLINE else Stored.LIVE
 
 
 async def delete_older_than(session: AsyncSession, cutoff: datetime, limit: int) -> int:

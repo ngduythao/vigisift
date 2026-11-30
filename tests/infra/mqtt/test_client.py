@@ -32,7 +32,8 @@ async def _connected(client: PahoMqttClient) -> None:
 
 async def test_a_bad_message_does_not_stop_the_client_hearing_the_next() -> None:
     """One non-UTF-8 or oversized payload used to end paho's thread: deaf until a restart."""
-    topic = f"device/test-{uuid.uuid4().hex[:6]}/telemetry"
+    # Not a telemetry topic: a VigiSift running beside the tests mustn't receive these.
+    topic = f"device/test-{uuid.uuid4().hex[:6]}/probe"
     received: asyncio.Queue[str] = asyncio.Queue()
 
     async def handler(_topic: str, payload: str) -> None:

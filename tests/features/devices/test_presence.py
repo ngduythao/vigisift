@@ -80,3 +80,26 @@ async def test_devices_report_whether_they_are_still_talking(
 
     assert devices["fan-1"]["online"] is True
     assert devices["lamp-1"]["online"] is False, "never sent a heartbeat"
+
+
+async def test_a_device_that_reports_before_announcing_itself_comes_back_in_that_state(
+    client: AsyncClient, mqtt: FakeMqttClient, settings: Settings
+) -> None:
+    """scripts/simulate_device.py publishes telemetry before its `online`, as real devices do."""
+    mqtt.deliver("device/plug-1/telemetry", json.dumps({"state": "ON"}))
+    await asyncio.sleep(0.3)
+    mqtt.deliver("device/plug-1/status", "online")
+
+    assert await _state_becomes(settings, "plug-1", "ON") == "ON"
+
+
+async def test_late_telemetry_from_an_offline_device_is_no_heartbeat(
+    client: AsyncClient, mqtt: FakeMqttClient
+) -> None:
+    mqtt.deliver("device/plug-1/telemetry", json.dumps({"state": "ON"}))
+    await asyncio.sleep(0.3)
+
+    devices = {d["id"]: d for d in (await client.get("/devices")).json()}
+
+    assert devices["plug-1"]["state"] == "OFFLINE"
+    assert devices["plug-1"]["online"] is False, "a dead device must not show green"

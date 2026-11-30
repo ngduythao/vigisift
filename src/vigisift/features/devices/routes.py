@@ -1,4 +1,4 @@
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel
@@ -13,7 +13,8 @@ router = APIRouter(tags=["devices"])
 
 
 class CommandRequest(BaseModel):
-    action: DeviceState
+    # Only what a person can ask a device to do; ONLINE and OFFLINE are presence, not commands.
+    action: Literal[DeviceState.ON, DeviceState.OFF]
 
 
 @router.get("/devices")

@@ -44,8 +44,8 @@ class RedisEventBus:
         """
         try:
             await self._redis.publish(self._channel, json.dumps(event, ensure_ascii=False))
-        except Exception:
-            log.warning("couldn't publish a %s event: Valkey unreachable", event.get("type"))
+        except Exception as error:
+            log.warning("couldn't publish a %s event: %r", event.get("type"), error)
 
     def is_connected(self) -> bool:
         return self._subscribed

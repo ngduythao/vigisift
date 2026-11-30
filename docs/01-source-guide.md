@@ -164,14 +164,15 @@ answering, so nothing looked wrong:
 - **A command published before its row was committed.** A device acking within milliseconds
   found no row, and the command ended TIMED_OUT although it ran. `CommandService.send` commits,
   then publishes. With the broker down it refuses (503) instead of queueing, and every command
-  carries `expires_at`, so a device never acts on one the console already gave up on.
+  carries `expires_at`, so a device with a synced clock (NTP) never acts on one the console
+  already gave up on.
 - **Valkey restarting.** The event listener ended on the first error and never came back.
   `infra/cache/events.py` now reconnects with backoff and then sends the local consoles a
   `resync` event (anything published meanwhile was lost), and publishing is best effort: a
   verdict already committed isn't reported as a 500.
 
-`GET /healthz` (no sign-in) answers 503 while either connection is down, for the container's
-health check.
+`GET /healthz` (no sign-in) answers 503 while either connection is down: point a container or
+load-balancer health check at it.
 
 ---
 

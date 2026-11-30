@@ -90,13 +90,17 @@ def create_app(
             listener = asyncio.create_task(events.run(), name="events")
             stack.push_async_callback(background.stop, [listener])
             await events.wait_ready()
+            # Built and registered for closing first: it starts a network thread at once, and a
+            # later adapter failing to build mustn't leave that thread running.
+            broker = mqtt or bootstrap.build_mqtt(resolved)
+            stack.callback(broker.close)
             runtime = bootstrap.build_runtime(
                 resolved,
                 engine,
                 redis,
                 hub,
                 events,
-                mqtt=mqtt,
+                mqtt=broker,
                 frigate=frigate,
                 chat_model=chat_model,
                 rule_picker=rule_picker,
@@ -107,7 +111,6 @@ def create_app(
                 stack.push_async_callback(runtime.rule_picker.aclose)
             if runtime.clip_boxer is not None:
                 stack.callback(runtime.clip_boxer.close)
-            stack.callback(runtime.mqtt.close)
             app.state.runtime = runtime
             subscribe(runtime)
             jobs = background.start(background_jobs(runtime))

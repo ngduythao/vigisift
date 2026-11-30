@@ -141,6 +141,8 @@ class PahoMqttClient:
         # good: the process looks alive but hears nothing. `_on_message` catches everything
         # itself; this is the second guard.
         self._client.suppress_exceptions = True
+        # ...and with no logger paho swallows those exceptions silently.
+        self._client.enable_logger(log)
         if username:
             self._client.username_pw_set(username, password)
         if tls:

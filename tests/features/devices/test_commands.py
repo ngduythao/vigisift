@@ -189,3 +189,12 @@ async def test_a_command_says_when_it_expires(
     margin = payload["expires_at"] - time.time()
     # A few seconds before the sweep gives up, so the ack still arrives in time.
     assert settings.command_timeout_sec - 10 < margin < settings.command_timeout_sec
+
+
+async def test_presence_states_are_not_commands(client: AsyncClient) -> None:
+    """ONLINE/OFFLINE passed the transition check and then broke a database CHECK (a 500)."""
+    response = await client.post(
+        "/devices/lamp-1/commands", json={"action": "OFFLINE"}, headers={"Idempotency-Key": "k-x"}
+    )
+
+    assert response.status_code == 422
