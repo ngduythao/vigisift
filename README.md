@@ -209,14 +209,8 @@ ASSISTANT_ENABLED=true ASSISTANT_PROVIDER=anthropic make run
 
 The passwords in `compose.yml`, `deploy/mediamtx/mediamtx.yml` and `deploy/mosquitto/passwd` are
 well-known development defaults, and those services listen on 127.0.0.1 only. Replace them before
-running anywhere else. VigiSift refuses to start with the development MQTT password once it looks
-deployed (a broker on another machine, or `PUBLIC_ORIGIN` on a real name): set a new password in
-`deploy/mosquitto/passwd` (`mosquitto_passwd`) and in `MQTT_PASSWORD`.
-
-The console page is served with a Content-Security-Policy that allows only its own inline script
-and style (by hash) and forbids framing. FastAPI's `/docs`, `/redoc` and `/openapi.json` are off
-unless `API_DOCS=true`. `scripts/register_site.py` warns when a site's Frigate API is plain http to
-another network, since VigiSift signs in to it with a password.
+running anywhere else; VigiSift refuses the development MQTT password once it looks deployed.
+API docs (`/docs`) are off unless `API_DOCS=true`.
 
 ## Responsible use
 
@@ -229,9 +223,8 @@ the design:
   intent from appearance, clothing, age, gender or ethnicity. Face recognition stays off.
 - **Use video you may use.** Follow local privacy and workplace law. Test with public or self-recorded
   video, and don't use workplace footage without written consent. No footage is committed here.
-- **Know where the text goes.** With the default local models nothing leaves the site. With
-  `ASSISTANT_PROVIDER=anthropic`, or the MCP server under a cloud-hosted client, the alert
-  summaries the assistant reads (descriptions of people) are sent to that provider.
+- **Know where the text goes.** With `ASSISTANT_PROVIDER=anthropic` or a cloud MCP client, alert
+  summaries (descriptions of people) leave the site.
 
 ## Design decisions
 
