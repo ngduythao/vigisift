@@ -132,7 +132,10 @@ the alert (about 1.3 seconds, 3 CPU-seconds, per 17 seconds of clip on an M4 Pro
 the result for 7 days once the alert has ended. Clips are worked out one at a time on their own
 thread; with 4 already waiting, or over `BOX_MAX_CLIP_MB` (100), a clip plays without boxes, and
 only its first 10 minutes get them. The boxes come from the same model as Frigate's detector on a Mac, but from a second
-pass, so they can differ a little from what Frigate saw live. ONNX Runtime and the video decoder
+pass, so they can differ a little from what Frigate saw live. A person keeps their number while
+someone walks in front of them, for up to 3 seconds hidden: the tracker follows where they were
+heading and keeps faint, half-hidden detections for people it already follows (in the manner of
+ByteTrack); hidden for up to a second, their box slides through where they most likely were. ONNX Runtime and the video decoder
 add about 315 MB to the api image; ONNX Runtime's usage telemetry is switched off.
 
 1. Export `yolov9-t-320.onnx` as in step 2 above and put it in
