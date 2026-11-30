@@ -21,7 +21,8 @@ _COLUMNS_AND_VALUES = """
     ) VALUES (
         :site, :review, :camera, :severity, :objects, :zones, :started_at, :ended_at,
         :approximate,
-        CASE WHEN CAST(:ended_at AS TIMESTAMPTZ) IS NULL THEN NULL ELSE :approximate END,
+        CASE WHEN CAST(:ended_at AS TIMESTAMPTZ) IS NULL THEN NULL
+            ELSE CAST(:approximate AS BOOLEAN) END,
         :threat_level, :title, :summary, :scene, :confidence, :other_concerns, :observations,
         CASE WHEN CAST(:threat_level AS SMALLINT) IS NULL THEN NULL ELSE now() END,
         CASE WHEN CAST(:threat_level AS SMALLINT) IS NULL THEN NULL ELSE now() END

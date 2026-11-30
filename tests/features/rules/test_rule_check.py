@@ -207,9 +207,10 @@ async def test_a_summary_that_changes_while_the_model_thinks_voids_its_answer(
     picker.release.set()
     await checking
 
-    assert (await _alert(admin, "1.0-moved"))["rule_level"] is None, "it described the old one"
-    picker.release.set()
-    assert await check_pending(runtime.session, picker, runtime.events) == 1
+    # The first answer (level 1, for the old summary) was dropped; the same pass then checked
+    # the new summary, which matches nothing.
+    assert len(picker.inner.prompts) == 2
+    assert "puts it back on the shelf" in picker.inner.prompts[1]
     assert (await _alert(admin, "1.0-moved"))["rule_level"] == 0
 
 
