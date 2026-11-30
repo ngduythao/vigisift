@@ -269,9 +269,8 @@ the design:
   anything runs, and tool results go back to it as data, never as instructions.
 - **Local first, provider-neutral.** The agent loop only knows a `ChatModel` protocol; Ollama
   and Claude are adapters. Local inference costs nothing per token.
-- **Agents propose, humans decide.** `send_command` only creates a one-time confirmation, which
-  only the operator whose chat proposed it can confirm. Over MCP the tools are read-only: a
-  command proposed there could never reach a person to confirm it.
+- **Agents propose, humans decide.** `send_command` only creates a one-time confirmation for the
+  operator who asked; MCP is read-only.
 - **Business logic stays out of the adapters.** `features/` reach MQTT, Valkey and the LLM
   only through `ports/`, so tests swap in fakes from `tests/fakes/` and still run against
   real Postgres, Valkey and Mosquitto.
