@@ -12,7 +12,8 @@ VigiSift has two halves:
   detection, recording and VLM scene summaries; VigiSift gathers every site's alerts
   in one place. Why not write the camera part ourselves: see `02-open-source.md`.
 
-**About 5,000 lines of Python, 3,700 lines of tests.** Deliberately small so you can read it all.
+**About 6,500 lines of Python and 5,000 of tests** (`wc -l` on `src` and `tests`). Deliberately
+small so you can read it all.
 Dependencies only point inward: `domain` ← `ports` ← `features`, while `infra` implements
 `ports`; `tests/test_architecture.py` blocks wrong-way imports.
 
@@ -256,10 +257,14 @@ For devices, open three windows:
 
 ```bash
 uv run python scripts/simulate_device.py lamp-1     # fake device
-curl -N http://127.0.0.1:8000/devices               # view states
-curl -X POST http://127.0.0.1:8000/devices/lamp-1/commands \
-  -H 'Idempotency-Key: try-1' -H 'Content-Type: application/json' \
-  -d '{"action":"ON"}'                              # send a command
+# Every route but sign-in needs a session: sign in once into a cookie jar (an operator from
+# scripts/create_operator.py), then send the cookie and the page's Origin with each call.
+curl -c jar -H 'Origin: http://127.0.0.1:8000' -H 'Content-Type: application/json' \
+  -d '{"username":"<you>","password":"<password>"}' http://127.0.0.1:8000/auth/login
+curl -b jar http://127.0.0.1:8000/devices           # view states
+curl -b jar -X POST http://127.0.0.1:8000/devices/lamp-1/commands \
+  -H 'Origin: http://127.0.0.1:8000' -H 'Idempotency-Key: try-1' \
+  -H 'Content-Type: application/json' -d '{"action":"ON"}'   # send a command
 ```
 
 Send the same command again with the **same** `Idempotency-Key` → returns `duplicate: true`,
@@ -272,7 +277,7 @@ scripts/fetch_samples.sh          # sample store video, sha256 checked
 ollama serve & ollama pull qwen3-vl:8b-instruct
 make demo                         # http://127.0.0.1:8000, Frigate at http://127.0.0.1:8971
 docker compose logs frigate | grep -i password   # Frigate's first admin password
-curl http://127.0.0.1:8000/alerts
+curl -b jar http://127.0.0.1:8000/alerts         # after signing in as above
 ```
 
 ---

@@ -8,6 +8,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from vigisift.dependencies import RuntimeDep, SessionDep
+from vigisift.domain.alert import Severity
 from vigisift.features.alerts import repository
 from vigisift.features.alerts.boxes import clip_boxes
 from vigisift.features.alerts.view import AlertView
@@ -41,6 +42,8 @@ async def alerts(
     camera: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,64}$")] = None,
     started_after: datetime | None = None,
     started_before: datetime | None = None,
+    # History lists alerts only; detections are Frigate's lower tier, mostly noise to an operator.
+    severity: Severity | None = None,
 ) -> list[AlertView]:
     """Latest alerts first.
 
@@ -56,6 +59,7 @@ async def alerts(
         camera=camera,
         started_after=started_after,
         started_before=started_before,
+        severity=severity,
     )
     return [AlertView(**row) for row in rows]
 
