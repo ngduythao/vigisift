@@ -2,7 +2,7 @@ import ipaddress
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The vision model everything defaults to: Frigate's summaries, the rule re-check, the local
@@ -13,6 +13,15 @@ DEFAULT_VLM_MODEL = "qwen3-vl:8b-instruct"
 # The MQTT password committed in deploy/mosquitto/passwd for development. Fine on a laptop, where
 # the broker listens on 127.0.0.1 only; anywhere real it lets anyone command every device.
 DEV_MQTT_PASSWORD = "vigisift"
+
+# Variables in `.env` that compose reads, or uvicorn, and VigiSift doesn't.
+_COMPOSE_ONLY = {
+    "postgres_password",
+    "valkey_password",
+    "frigate_mqtt_password",
+    "forwarded_allow_ips",
+    "tz",
+}
 
 # Names that stay on the machine or the local network (mDNS, home routers, Docker, Tailscale).
 _LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net")
@@ -40,7 +49,9 @@ class FrigateCredential(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="forbid")
+    # `env_ignore_empty`: compose passes `${VAR:-}` as an empty string when VAR isn't set,
+    # and an empty value then means "the default" rather than an invalid number or JSON.
+    model_config = SettingsConfigDict(env_file=".env", extra="forbid", env_ignore_empty=True)
 
     database_url: str = Field(min_length=1)
     mqtt_host: str = "127.0.0.1"
@@ -65,6 +76,8 @@ class Settings(BaseSettings):
     assistant_enabled: bool = False
     assistant_provider: Literal["ollama", "anthropic"] = "ollama"
     assistant_model: str = "claude-opus-5"
+    # Read here, not by the SDK from the process environment: a key in `.env` must work too.
+    anthropic_api_key: SecretStr | None = None
 
     # Local model through Ollama for the assistant: no per-token cost. Same model Frigate uses
     # for summaries, so Ollama keeps only one model loaded. The `qwen3-vl:8b` tag is the Thinking
@@ -132,7 +145,8 @@ class Settings(BaseSettings):
     login_max_failures: int = Field(default=5, gt=0)
     login_window_sec: int = Field(default=15 * 60, gt=0)
 
-    redis_url: str = "redis://127.0.0.1:6380/0"
+    # Valkey's development password from compose.yml (VALKEY_PASSWORD).
+    redis_url: str = "redis://:vigisift-dev@127.0.0.1:6380/0"
     events_channel: str = "vigisift:events"
     # No heartbeat within this deadline counts as offline, even if the Last Will
     # hasn't fired (device software hung while the socket stays open).
@@ -146,13 +160,13 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=90, ge=1)
     reviewed_retention_days: int = Field(default=365, ge=1)
 
-    @field_validator(
-        "public_origin", "mqtt_ca_file", "frigate_ca_file", "box_model_path", mode="before"
-    )
+    @model_validator(mode="before")
     @classmethod
-    def _empty_is_unset(cls, value: object) -> object:
-        # compose passes `${PUBLIC_ORIGIN:-}` as an empty string when it isn't set.
-        return None if value == "" else value
+    def _ignore_compose_only(cls, values: object) -> object:
+        # `.env` is also read by compose, for its own variables: not settings, and not typos.
+        if isinstance(values, dict):
+            return {k: v for k, v in values.items() if k.lower() not in _COMPOSE_ONLY}
+        return values
 
     @model_validator(mode="after")
     def _no_dev_mqtt_password_in_a_real_deployment(self) -> "Settings":

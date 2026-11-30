@@ -170,6 +170,21 @@ Running it for real, behind a TLS reverse proxy:
 | `MQTT_PORT=8883`, `MQTT_TLS=true`, `MQTT_CA_FILE` | sites reach the centre's broker over the internet |
 | a new `MQTT_PASSWORD` (and in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it in a deployment |
 | each site's Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`; `tls.enabled: true` | the template shows both; VigiSift trusts a private CA with `FRIGATE_CA_FILE` |
+| `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | the compose defaults are public; set Postgres's before the first `up` (it's read only when the data is created), or change it later with `ALTER ROLE` |
+
+Only the api reaches Postgres and Valkey; every VigiSift setting passes through compose.
+
+Upgrading a stack from before this layout: Postgres moves to the named volume `postgres-data`,
+so copy the old data across once, or the next `up` starts empty, and Valkey now has a password
+(set `REDIS_URL` with it if `.env` sets one):
+
+```bash
+old=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$(docker compose ps -q postgres)")
+docker compose stop postgres && docker compose create postgres
+docker run --rm -v "$old":/from:ro -v "$(basename "$PWD")_postgres-data":/to \
+  postgres:16.14-alpine cp -a /from/. /to/
+make up
+```
 
 Try it all on the dev stack with a private CA:
 

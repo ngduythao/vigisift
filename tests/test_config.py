@@ -1,23 +1,54 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from vigisift.config import Settings
 
 
-def test_an_empty_value_from_compose_counts_as_unset() -> None:
-    """compose passes `${PUBLIC_ORIGIN:-}` as "" when unset. Taken literally, "" as the public
-    origin would refuse every write and WebSocket."""
-    settings = Settings(
-        _env_file=None,
-        database_url="postgresql+asyncpg://x",
-        public_origin="",
-        mqtt_ca_file="",
-        frigate_ca_file="",
-    )
+def test_an_empty_value_from_compose_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """compose passes `${VAR:-}` as "" when VAR isn't set. Taken literally, "" as the public
+    origin would refuse every write and WebSocket, and "" isn't a number or JSON at all."""
+    for name in (
+        "PUBLIC_ORIGIN",
+        "MQTT_CA_FILE",
+        "FRIGATE_CA_FILE",
+        "BOX_MODEL_PATH",
+        "RETENTION_DAYS",
+        "FRIGATE_CREDENTIALS",
+        "MQTT_PASSWORD",
+        "ANTHROPIC_API_KEY",
+    ):
+        monkeypatch.setenv(name, "")
+
+    settings = Settings(_env_file=None, database_url="postgresql+asyncpg://x")
 
     assert settings.public_origin is None
     assert settings.mqtt_ca_file is None
     assert settings.frigate_ca_file is None
+    assert settings.box_model_path is None
+    assert settings.retention_days == 90
+    assert settings.frigate_credentials == {}
+    assert settings.mqtt_password == "vigisift"
+    assert settings.anthropic_api_key is None
+
+
+def test_the_anthropic_key_can_live_in_the_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It used to crash startup there ("extra inputs are not permitted")."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "DATABASE_URL=postgresql+asyncpg://x\nANTHROPIC_API_KEY=sk-test\n"
+        # compose's own variables share the file: not settings, and not errors.
+        "POSTGRES_PASSWORD=x\nVALKEY_PASSWORD=y\nFORWARDED_ALLOW_IPS=*\n"
+    )
+
+    settings = Settings(_env_file=env)
+
+    assert settings.anthropic_api_key is not None
+    assert settings.anthropic_api_key.get_secret_value() == "sk-test"
 
 
 @pytest.mark.parametrize(

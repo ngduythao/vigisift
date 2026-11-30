@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing after checkout talks to GitHub: don't leave the token in .git/config.
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -46,5 +49,5 @@ jobs:
       - name: Test
         run: uv run pytest
 
-      - name: Build image
-        run: docker build --tag vigisift:ci .
+      - name: Build and start the api (networks, health check)
+        run: docker compose up -d --build --wait --wait-timeout 180 api

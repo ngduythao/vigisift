@@ -24,3 +24,18 @@ updates:
       # dependency ships wheels for it; the slim image has no compiler.
       - dependency-name: python
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+  # The images in compose.yml: Postgres, Valkey, Mosquitto, MediaMTX, Caddy and Frigate.
+  - package-ecosystem: docker-compose
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: weekly
+    ignore:
+      # A new Postgres major can't read the old one's data directory: upgrade by hand
+      # (dump and restore). Valkey majors are moved to by hand too.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: valkey/valkey
+        update-types: ["version-update:semver-major"]
+      # Frigate's 0.x minors change its config and API: by hand, after reading the notes.
+      - dependency-name: "*frigate"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
