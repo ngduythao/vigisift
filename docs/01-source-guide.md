@@ -97,11 +97,15 @@ trying to keep order, every merge is written so that **order doesn't matter**:
 |---|---|
 | `severity` | once `alert`, stays `alert` |
 | `objects`, `zones` | union of the two sets |
-| `started_at` / `ended_at` | exact times beat approximate ones; of the same kind, the widest span |
+| `started_at` | exact beats approximate; of the same kind, the earliest |
+| `ended_at` | none < approximate < exact, its own flag `end_approximate`; of the same kind, the latest |
 | summary | travels whole, never mixing one's title with another's scene |
 
 `test_every_arrival_order_ends_in_the_same_alert` runs **all 24 orders** of the four
-messages and demands the same row. Tried breaking it: changing the "exact beats approximate" rule
+messages and demands the same row. The end has its own flag because the exact `new` message
+carries no end: with one flag for both times, a lost `end` message left `ended_at` empty for
+good, since the summary's approximate end always lost to the exact row. Its 6 orders without
+the `end` message have a test too. Tried breaking it: changing the "exact beats approximate" rule
 turns this test **red** right away.
 
 The test also caught a real fault while being written: three duplicates of **a new review** arriving
@@ -131,6 +135,18 @@ The test written for this change found an older bug: several instances starting 
 empty database failed with a duplicate key, because `CREATE TABLE IF NOT EXISTS` isn't safe to
 run concurrently. `apply_schema` now takes an advisory lock first. Without it, the test failed 3
 runs out of 3.
+
+A full audit found the other half: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an exclusive
+lock before it finds the column, freezing every query behind a long transaction. `schema_state`
+keeps the sha of `schema.sql`, so an unchanged schema runs nothing, and a changed one gives up on a
+lock after 5 seconds. Stop the previous version's instances before starting a new one.
+
+## The re-check holds no lock while the model thinks
+
+An alert is claimed in a short transaction (a lease in `rule_next_try_at`, `SKIP LOCKED`), the model
+is asked with no transaction open, and the result is saved only if `summary_changed_at` is still the
+one the model saw. A failure on one alert puts it off (1, 2, 4, 8, then 15 minutes, 8 tries); a
+model server that is down gives the claim back without using a try.
 
 ---
 

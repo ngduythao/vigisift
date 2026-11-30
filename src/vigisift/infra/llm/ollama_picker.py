@@ -3,7 +3,7 @@ from typing import Any
 
 import httpx
 
-from vigisift.ports.llm import ChatUnavailableError
+from vigisift.ports.llm import ChatUnavailableError, ModelUnreachableError
 
 
 class OllamaIndicatorPicker:
@@ -48,7 +48,17 @@ class OllamaIndicatorPicker:
             response = await self._http.post("/api/generate", json=body)
             response.raise_for_status()
             answer = json.loads(response.json()["response"])["indicator"]
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        except httpx.HTTPStatusError as error:
+            kind = (
+                ModelUnreachableError if error.response.status_code >= 500 else ChatUnavailableError
+            )
+            raise kind(f"ollama: HTTP {error.response.status_code}") from error
+        except httpx.TimeoutException as error:
+            # Slow on this prompt (a long report on a busy CPU): counts against the alert.
+            raise ChatUnavailableError(f"ollama: {type(error).__name__}") from error
+        except httpx.TransportError as error:
+            raise ModelUnreachableError(f"ollama: {type(error).__name__}") from error
+        except (ValueError, KeyError, TypeError) as error:
             raise ChatUnavailableError(f"ollama: {type(error).__name__}") from error
         if answer not in choices:
             raise ChatUnavailableError("ollama: answer is not one of the choices")

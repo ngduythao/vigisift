@@ -119,19 +119,28 @@ async def metrics(session: AsyncSession, *, days: int) -> list[dict[str, Any]]:
 EXPORT_LIMIT = 100_000
 
 
-async def labels(session: AsyncSession, *, days: int) -> list[dict[str, Any]]:
-    """Operator labels for evals: one row per judged alert, with what the AI said."""
+async def labels(session: AsyncSession, *, days: int) -> tuple[list[dict[str, Any]], bool]:
+    """Operator labels for evals: one row per judged alert, with what the AI said.
+
+    Oldest first. Over `EXPORT_LIMIT` the NEWEST are kept (they are the labels an eval wants
+    most) and the second value is True.
+    """
     rows = await session.execute(
         text(
             _LABELLED
             + """
-            SELECT site_id, review_id, camera, started_at, ended_at, verdict,
-                   first_decided_at, level AS ai_threat_level,
-                   threat_level AS frigate_threat_level, rule_level, rule_match,
-                   title AS ai_title
-            FROM labelled WHERE verdict IS NOT NULL ORDER BY started_at LIMIT :limit
+            SELECT * FROM (
+                SELECT site_id, review_id, camera, started_at, ended_at, verdict,
+                       first_decided_at, level AS ai_threat_level,
+                       threat_level AS frigate_threat_level, rule_level, rule_match,
+                       title AS ai_title, times_approximate, end_approximate
+                FROM labelled WHERE verdict IS NOT NULL ORDER BY started_at DESC LIMIT :limit
+            ) newest ORDER BY started_at
             """
         ),
-        {"days": days, "limit": EXPORT_LIMIT},
+        # One more than the limit tells a cut export from one that fits exactly.
+        {"days": days, "limit": EXPORT_LIMIT + 1},
     )
-    return [dict(row._mapping) for row in rows]
+    found = [dict(row._mapping) for row in rows]
+    truncated = len(found) > EXPORT_LIMIT
+    return (found[1:] if truncated else found), truncated

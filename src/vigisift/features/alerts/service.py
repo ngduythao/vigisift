@@ -46,12 +46,36 @@ class AlertWriter:
         return alert is not None
 
     async def save_check(
-        self, site_id: str, review_id: str, *, level: int, match: str | None, sha: str
+        self,
+        site_id: str,
+        review_id: str,
+        *,
+        level: int,
+        match: str | None,
+        sha: str,
+        claimed: datetime,
+    ) -> bool:
+        """Store a re-check result. False if the summary changed since it was claimed."""
+        alert = await repository.save_check(
+            self.db, site_id, review_id, level=level, match=match, sha=sha, claimed=claimed
+        )
+        if alert is not None:
+            self.changed.append(alert)
+        return alert is not None
+
+    # Claiming an alert for a re-check and putting one off change nothing operators see,
+    # so they publish nothing; they still go through here, the one way to change an alert.
+    async def claim_check(self, *, lease_sec: float, max_attempts: int) -> Any | None:
+        return await repository.claim_check(self.db, lease_sec=lease_sec, max_attempts=max_attempts)
+
+    async def release_check(self, site_id: str, review_id: str, *, claimed: datetime) -> None:
+        await repository.release_check(self.db, site_id, review_id, claimed=claimed)
+
+    async def retry_check_later(
+        self, site_id: str, review_id: str, *, claimed: datetime, delay_sec: float
     ) -> None:
-        self.changed.append(
-            await repository.save_check(
-                self.db, site_id, review_id, level=level, match=match, sha=sha
-            )
+        await repository.retry_check_later(
+            self.db, site_id, review_id, claimed=claimed, delay_sec=delay_sec
         )
 
 

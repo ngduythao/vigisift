@@ -19,7 +19,10 @@ _ReviewId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}$")
 # Length limits so a model's rambling answer can't bloat the DB.
 _Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 _Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
-_Timestamp = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+# Unix seconds, before 2100: a bigger number is a bug or an attack, and Python's datetime
+# raises on it (ValueError, OverflowError) instead of failing validation.
+MAX_TIMESTAMP = 4_102_444_800
+_Timestamp = Annotated[float, Field(gt=0, lt=MAX_TIMESTAMP, allow_inf_nan=False)]
 
 
 class _Model(BaseModel):

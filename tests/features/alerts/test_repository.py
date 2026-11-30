@@ -18,6 +18,7 @@ _EXPECTED = {
     "started_at": datetime.fromtimestamp(START, UTC),
     "ended_at": datetime.fromtimestamp(START + 12, UTC),
     "times_approximate": False,
+    "end_approximate": False,
     "threat_level": 1,
     "title": SUMMARY["title"],
     "summary": SUMMARY["shortSummary"],
@@ -53,6 +54,23 @@ async def test_every_arrival_order_ends_in_the_same_alert(runtime: Runtime) -> N
             await _record(runtime, messages[kind])
 
         assert _subset(await _row(runtime, review_id)) == _EXPECTED, f"order {order}"
+
+
+async def test_every_order_without_the_end_message_keeps_the_approximate_end(
+    runtime: Runtime,
+) -> None:
+    """The `end` message lost: the summary's widened end fills in, flagged approximate."""
+    for index, order in enumerate(itertools.permutations(["new", "update", "genai"])):
+        review_id = f"{index}.0-noend"
+        messages = lifecycle(review_id)
+        for kind in order:
+            await _record(runtime, messages[kind])
+
+        row = await _row(runtime, review_id)
+        assert row["ended_at"] == datetime.fromtimestamp(START + 17, UTC), f"order {order}"
+        assert row["end_approximate"] is True, f"order {order}"
+        assert row["started_at"] == datetime.fromtimestamp(START, UTC), "the exact start wins"
+        assert row["times_approximate"] is False
 
 
 async def test_replaying_everything_changes_nothing(runtime: Runtime) -> None:

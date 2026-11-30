@@ -16,12 +16,16 @@ _LOCK = text("SELECT 1 FROM camera_alerts WHERE site_id = :site AND review_id = 
 _COLUMNS_AND_VALUES = """
     INSERT INTO camera_alerts (
         site_id, review_id, camera, severity, objects, zones, started_at, ended_at,
-        times_approximate, threat_level, title, summary, scene, confidence, other_concerns,
-        observations, summarised_at
+        times_approximate, end_approximate, threat_level, title, summary, scene, confidence,
+        other_concerns, observations, summarised_at, summary_changed_at
     ) VALUES (
         :site, :review, :camera, :severity, :objects, :zones, :started_at, :ended_at,
-        :approximate, :threat_level, :title, :summary, :scene, :confidence, :other_concerns,
-        :observations, CASE WHEN CAST(:threat_level AS SMALLINT) IS NULL THEN NULL ELSE now() END
+        :approximate,
+        CASE WHEN CAST(:ended_at AS TIMESTAMPTZ) IS NULL THEN NULL
+            ELSE CAST(:approximate AS BOOLEAN) END,
+        :threat_level, :title, :summary, :scene, :confidence, :other_concerns, :observations,
+        CASE WHEN CAST(:threat_level AS SMALLINT) IS NULL THEN NULL ELSE now() END,
+        CASE WHEN CAST(:threat_level AS SMALLINT) IS NULL THEN NULL ELSE now() END
     )
 """
 
@@ -48,18 +52,27 @@ _MERGE = text(
                         ORDER BY x),
         zones = ARRAY(SELECT DISTINCT x FROM unnest(camera_alerts.zones || EXCLUDED.zones) x
                       ORDER BY x),
-        -- Exact times beat approximate ones (widened by Frigate);
-        -- of the same kind, take the widest span. GREATEST ignores NULL.
+        -- Exact times beat approximate ones (widened by Frigate); of the same kind, take the
+        -- widest span. The start is always there, so one flag covers it. The end has its own
+        -- flag: the exact `new` message has no end yet, and if the exact `end` message is
+        -- lost, the approximate end from the summary must still fill it. For the end the
+        -- order is: none < approximate < exact, the latest within a kind.
         started_at = CASE
             WHEN camera_alerts.times_approximate = EXCLUDED.times_approximate
                 THEN LEAST(camera_alerts.started_at, EXCLUDED.started_at)
             WHEN camera_alerts.times_approximate THEN EXCLUDED.started_at
             ELSE camera_alerts.started_at END,
         ended_at = CASE
-            WHEN camera_alerts.times_approximate = EXCLUDED.times_approximate
+            WHEN EXCLUDED.ended_at IS NULL THEN camera_alerts.ended_at
+            WHEN camera_alerts.ended_at IS NULL THEN EXCLUDED.ended_at
+            WHEN camera_alerts.end_approximate = EXCLUDED.end_approximate
                 THEN GREATEST(camera_alerts.ended_at, EXCLUDED.ended_at)
-            WHEN camera_alerts.times_approximate THEN EXCLUDED.ended_at
+            WHEN camera_alerts.end_approximate THEN EXCLUDED.ended_at
             ELSE camera_alerts.ended_at END,
+        end_approximate = CASE
+            WHEN EXCLUDED.ended_at IS NULL THEN camera_alerts.end_approximate
+            WHEN camera_alerts.ended_at IS NULL THEN EXCLUDED.end_approximate
+            ELSE camera_alerts.end_approximate AND EXCLUDED.end_approximate END,
         times_approximate = camera_alerts.times_approximate AND EXCLUDED.times_approximate,
         -- A summary travels whole: don't mix this report's title with another's scene.
         threat_level = COALESCE(EXCLUDED.threat_level, camera_alerts.threat_level),
@@ -89,6 +102,20 @@ _MERGE = text(
             AND (EXCLUDED.summary, EXCLUDED.scene) IS DISTINCT FROM
                 (camera_alerts.summary, camera_alerts.scene)
             THEN NULL ELSE camera_alerts.rule_match END,
+        -- When the summary to re-check last changed: the re-check queue's clock, and how a
+        -- result worked out from an older summary is told apart (features/rules/check.py).
+        summary_changed_at = CASE WHEN EXCLUDED.threat_level IS NOT NULL
+            AND (EXCLUDED.summary, EXCLUDED.scene) IS DISTINCT FROM
+                (camera_alerts.summary, camera_alerts.scene)
+            THEN now() ELSE camera_alerts.summary_changed_at END,
+        rule_attempts = CASE WHEN EXCLUDED.threat_level IS NOT NULL
+            AND (EXCLUDED.summary, EXCLUDED.scene) IS DISTINCT FROM
+                (camera_alerts.summary, camera_alerts.scene)
+            THEN 0 ELSE camera_alerts.rule_attempts END,
+        rule_next_try_at = CASE WHEN EXCLUDED.threat_level IS NOT NULL
+            AND (EXCLUDED.summary, EXCLUDED.scene) IS DISTINCT FROM
+                (camera_alerts.summary, camera_alerts.scene)
+            THEN NULL ELSE camera_alerts.rule_next_try_at END,
         summarised_at = COALESCE(camera_alerts.summarised_at, EXCLUDED.summarised_at),
         updated_at = now()
     """
@@ -223,28 +250,61 @@ async def unjudged(
 
 
 # The rule re-check queue (features/rules/check.py): summarised alerts not checked yet, on
-# cameras that have rules. One transaction per alert: SKIP LOCKED lets instances share
-# the queue without duplicate checks. Only summaries within a day: adding rules for a
+# cameras that have rules, due now. Only summaries from the last day: adding rules for a
 # camera today doesn't drag in a re-check of its whole history.
-_NEXT_TO_CHECK = text(
-    "SELECT a.site_id, a.review_id, a.title, a.summary, a.scene, a.observations,"
-    " r.rules, r.sha"
-    " FROM camera_alerts a"
+#
+# Claimed in a short transaction of its own, so no row lock is held while the model thinks
+# (up to a minute): an operator's verdict on the alert needs a key-share lock on it, and a
+# merge needs the row. The claim is a lease instead: `rule_next_try_at` moves past the
+# model's timeout, so another instance skips the alert meanwhile. SKIP LOCKED lets
+# instances share the queue; NO KEY UPDATE doesn't block a verdict's foreign-key check.
+_CLAIM_CHECK = text(
+    "WITH due AS ("
+    " SELECT a.site_id, a.review_id FROM camera_alerts a"
     " JOIN camera_rules r ON r.site_id = a.site_id AND r.camera = a.camera"
-    " WHERE a.rule_checked_at IS NULL AND a.summarised_at IS NOT NULL"
-    " AND a.summarised_at > now() - interval '1 day'"
-    " ORDER BY a.summarised_at LIMIT 1 FOR UPDATE OF a SKIP LOCKED"
+    " WHERE a.rule_checked_at IS NULL AND a.summary_changed_at IS NOT NULL"
+    " AND a.summary_changed_at > now() - interval '1 day'"
+    " AND (a.rule_next_try_at IS NULL OR a.rule_next_try_at <= now())"
+    " AND a.rule_attempts < :max_attempts"
+    " ORDER BY a.summary_changed_at LIMIT 1 FOR NO KEY UPDATE OF a SKIP LOCKED)"
+    " UPDATE camera_alerts a SET rule_attempts = a.rule_attempts + 1,"
+    " rule_next_try_at = now() + make_interval(secs => :lease)"
+    " FROM due, camera_rules r"
+    " WHERE a.site_id = due.site_id AND a.review_id = due.review_id"
+    " AND r.site_id = a.site_id AND r.camera = a.camera"
+    " RETURNING a.site_id, a.review_id, a.title, a.summary, a.scene, a.observations,"
+    " a.summary_changed_at, a.rule_attempts, r.rules, r.sha"
+)
+
+# Only if the summary is still the one the model was shown: a summary that changed meanwhile
+# has queued the alert again, and this result describes the old one.
+_STILL_CLAIMED = (
+    " WHERE site_id = :site AND review_id = :review AND rule_checked_at IS NULL"
+    " AND summary_changed_at = :claimed"
 )
 
 _SAVE_CHECK = text(
     "UPDATE camera_alerts SET rule_level = :level, rule_match = :match, rule_sha = :sha,"
-    " rule_checked_at = now() WHERE site_id = :site AND review_id = :review"
+    " rule_checked_at = now(), rule_next_try_at = NULL" + _STILL_CLAIMED + " RETURNING 1"
+)
+
+# The model server was down: give the claim back as if it never happened.
+_RELEASE_CHECK = text(
+    "UPDATE camera_alerts SET rule_next_try_at = NULL,"
+    " rule_attempts = GREATEST(rule_attempts - 1, 0)" + _STILL_CLAIMED
+)
+
+_RETRY_CHECK = text(
+    "UPDATE camera_alerts SET rule_next_try_at = now() + make_interval(secs => :delay)"
+    + _STILL_CLAIMED
 )
 
 
-async def next_to_check(session: AsyncSession) -> Any | None:
-    """The next alert waiting for a rule re-check, locked, with its camera's rules."""
-    return (await session.execute(_NEXT_TO_CHECK)).one_or_none()
+async def claim_check(session: AsyncSession, *, lease_sec: float, max_attempts: int) -> Any | None:
+    """Take the next alert due a rule re-check, with its camera's rules. Commit at once."""
+    return (
+        await session.execute(_CLAIM_CHECK, {"lease": lease_sec, "max_attempts": max_attempts})
+    ).one_or_none()
 
 
 async def save_check(
@@ -255,11 +315,33 @@ async def save_check(
     level: int,
     match: str | None,
     sha: str,
-) -> dict[str, Any]:
-    """Store a re-check result and return the alert as operators now see it."""
+    claimed: datetime,
+) -> dict[str, Any] | None:
+    """Store a re-check result; the alert as operators now see it, or None if it was void."""
     key = {"site": site_id, "review": review_id}
-    await session.execute(_SAVE_CHECK, key | {"level": level, "match": match, "sha": sha})
+    saved = await session.execute(
+        _SAVE_CHECK, key | {"level": level, "match": match, "sha": sha, "claimed": claimed}
+    )
+    if saved.one_or_none() is None:
+        return None
     return alert_row(await _read(session, key))
+
+
+async def release_check(
+    session: AsyncSession, site_id: str, review_id: str, *, claimed: datetime
+) -> None:
+    await session.execute(
+        _RELEASE_CHECK, {"site": site_id, "review": review_id, "claimed": claimed}
+    )
+
+
+async def retry_check_later(
+    session: AsyncSession, site_id: str, review_id: str, *, claimed: datetime, delay_sec: float
+) -> None:
+    await session.execute(
+        _RETRY_CHECK,
+        {"site": site_id, "review": review_id, "claimed": claimed, "delay": delay_sec},
+    )
 
 
 async def clip_source(session: AsyncSession, site_id: str, review_id: str) -> FrigateSite | None:

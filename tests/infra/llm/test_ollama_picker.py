@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from vigisift.infra.llm.ollama_picker import OllamaIndicatorPicker
-from vigisift.ports.llm import ChatUnavailableError
+from vigisift.ports.llm import ChatUnavailableError, ModelUnreachableError
 
 CHOICES = ["Weapons visible", "Putting a product into a bag", "none"]
 
@@ -62,3 +62,23 @@ async def test_anything_but_a_listed_choice_is_unavailable(
 ) -> None:
     with pytest.raises(ChatUnavailableError):
         await _picker(reply, []).pick("p", CHOICES)
+
+
+@pytest.mark.parametrize(
+    ("reply", "down"),
+    [
+        (httpx.ConnectError("refused"), True),
+        (httpx.Response(503), True),
+        (httpx.ReadTimeout("slow"), False),
+        (httpx.Response(400), False),
+        (httpx.Response(200, json={"response": "not json"}), False),
+    ],
+)
+async def test_a_server_outage_is_told_apart_from_a_failure_on_this_prompt(
+    reply: httpx.Response | Exception, down: bool
+) -> None:
+    """The re-check keeps an alert's tries for failures that are its own."""
+    with pytest.raises(ChatUnavailableError) as raised:
+        await _picker(reply, []).pick("prompt", CHOICES)
+
+    assert isinstance(raised.value, ModelUnreachableError) is down

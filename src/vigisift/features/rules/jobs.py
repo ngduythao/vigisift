@@ -29,7 +29,13 @@ def background_jobs(runtime: Runtime) -> list[Job]:
 
         async def check() -> bool:
             # A full batch means more are waiting.
-            return await check_pending(runtime.session, picker, runtime.events) == BATCH
+            checked = await check_pending(
+                runtime.session,
+                picker,
+                runtime.events,
+                model_timeout_sec=settings.rule_check_timeout_sec,
+            )
+            return checked == BATCH
 
         jobs.append(Job("rule-check", settings.rule_check_interval_sec, check))
     return jobs
