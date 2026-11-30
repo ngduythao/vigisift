@@ -22,7 +22,8 @@ import av
 import numpy as np
 import onnxruntime as ort
 
-from vigisift.domain.boxes import ClipBoxes, Detection, track_clip
+from vigisift.domain.boxes import ClipBoxes, Detection
+from vigisift.infra.vision.tracking import track_clip
 from vigisift.ports.vision import ClipUnreadableError
 
 ort.disable_telemetry_events()
