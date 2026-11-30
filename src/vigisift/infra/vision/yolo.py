@@ -31,11 +31,11 @@ ort.disable_telemetry_events()
 # COCO-80 class index → label, for the objects that matter at a shop counter: people, and
 # the bags goods disappear into. Everything else (chairs, bottles, ...) would only clutter.
 LABELS = {0: "person", 24: "backpack", 26: "handbag", 28: "suitcase"}
-# A box this sure can start a track. Bags score lower than people (docs/03-eval.md run 15), so
-# they get a lower bar.
-MIN_SCORE = {"person": 0.4, "backpack": 0.3, "handbag": 0.3, "suitcase": 0.3}
-# Fainter boxes are kept too, but only to continue a track (domain/boxes.py): a person half
-# hidden behind another scores 0.1-0.3, and dropping those is what made IDs jump.
+# ByteTrack's `track_thresh` per label (infra/vision/tracking.py): above it a detection is
+# confident, and a new track needs 0.1 more. Bags score lower than people (docs/03-eval.md
+# run 15), so they get a lower bar.
+TRACK_SCORE = {"person": 0.4, "backpack": 0.3, "handbag": 0.3, "suitcase": 0.3}
+# Fainter boxes, down to ByteTrack's 0.1, only continue tracks: a half-hidden person keeps a box.
 FAINT_SCORE = 0.1
 NMS_IOU = 0.45
 _PAD = 114  # the grey YOLO is trained to see as "no image" around a letterboxed frame
@@ -199,7 +199,7 @@ class YoloClipBoxer:
             analysed.append((frame.t, self.detect(frame)))
         if not analysed:
             raise ClipUnreadableError("no frames")
-        return track_clip(*size, self._step, analysed, start_score=MIN_SCORE)
+        return track_clip(*size, self._step, analysed, track_score=TRACK_SCORE)
 
     async def boxes(self, clip: bytes) -> ClipBoxes:
         return await asyncio.get_running_loop().run_in_executor(

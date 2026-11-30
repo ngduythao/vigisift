@@ -13,7 +13,7 @@ def _person(x: float, score: float = 0.9, y: float = 0.1, h: float = 0.6) -> Det
 
 
 def _ids(frames: Frames) -> list[set[int]]:
-    clip = track_clip(640, 480, 0.1, frames, start_score=START)
+    clip = track_clip(640, 480, 0.1, frames, track_score=START)
     return [{b.track for b in frame.boxes} for frame in clip.frames]
 
 
@@ -31,11 +31,11 @@ def test_someone_hidden_for_two_seconds_keeps_their_id() -> None:
     assert seen[45] == {1}
 
 
-def test_someone_standing_still_while_hidden_keeps_their_id() -> None:
+def test_someone_who_stops_while_hidden_keeps_their_id() -> None:
     """OC-SORT's recovery: re-found at their last seen box, not where the prediction drifted."""
-    frames = [(s / 10, [_walk(s)]) for s in range(10)]
+    frames = [(s / 10, [_person(0.05 + s * 0.02)]) for s in range(10)]
     frames += [(s / 10, []) for s in range(10, 18)]
-    frames += [(s / 10, [_walk(9)]) for s in range(18, 25)]
+    frames += [(s / 10, [_person(0.05 + 9 * 0.02)]) for s in range(18, 25)]
 
     assert set().union(*_ids(frames)) == {1}
 
@@ -46,7 +46,7 @@ def test_two_people_crossing_keep_their_own_ids() -> None:
         left, right = _person(0.1 + s * 0.02), _person(0.7 - s * 0.02)
         # While they pass, the one behind is hidden.
         frames.append((s / 10, [left] if 12 <= s <= 17 else [left, right]))
-    clip = track_clip(640, 480, 0.1, frames, start_score=START)
+    clip = track_clip(640, 480, 0.1, frames, track_score=START)
 
     def ids_by_side(index: int) -> list[int]:
         return [b.track for b in sorted(clip.frames[index].boxes, key=lambda b: b.box[0])]
@@ -67,13 +67,21 @@ def test_each_label_is_tracked_apart_with_unique_ids() -> None:
     bag = Detection("backpack", 0.8, (0.1, 0.4, 0.1, 0.1))
     frames = [(s / 10, [_person(0.1), bag]) for s in range(5)]
 
-    clip = track_clip(640, 480, 0.1, frames, start_score=START)
+    clip = track_clip(640, 480, 0.1, frames, track_score=START)
 
     assert {(b.label, b.track) for b in clip.frames[-1].boxes} == {("person", 1), ("backpack", 2)}
 
 
+def test_someone_hidden_longer_than_the_buffer_comes_back_new() -> None:
+    frames = [(s / 10, [] if 10 <= s < 45 else [_person(0.1)]) for s in range(50)]
+
+    assert set().union(*_ids(frames)) == {1, 2}
+
+
 def test_a_box_seen_for_a_moment_is_dropped() -> None:
-    frames = [(s / 10, [_person(0.1)] + ([_person(0.7)] if s == 2 else [])) for s in range(6)]
+    """Two frames: past ByteTrack's own confirmation, stopped by `min_hits`."""
+    flash = (2, 3)
+    frames = [(s / 10, [_person(0.1)] + ([_person(0.7)] if s in flash else [])) for s in range(6)]
 
     assert set().union(*_ids(frames)) == {1}
 

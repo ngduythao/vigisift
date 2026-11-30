@@ -19,11 +19,12 @@ def track_clip(
     step: float,
     frames: Iterable[tuple[float, list[Detection]]],
     *,
-    start_score: Mapping[str, float],
+    track_score: Mapping[str, float],
     min_hits: int = 3,
 ) -> ClipBoxes:
-    """`start_score` per label is ByteTrack's `track_thresh`: below it a detection can only
-    continue a track. Objects shown in fewer than `min_hits` frames are dropped as noise."""
+    """`track_score` per label is ByteTrack's `track_thresh`: below it a detection can only
+    continue a track, and a new track needs 0.1 more. Objects shown in fewer than `min_hits`
+    frames are dropped as noise."""
     ids = itertools.count(1)
     trackers = {
         label: BYTETracker(
@@ -32,7 +33,7 @@ def track_clip(
             frame_rate=1 / step,
             next_id=lambda: next(ids),
         )
-        for label, threshold in start_score.items()
+        for label, threshold in track_score.items()
     }
     tracked: list[tuple[float, list[TrackedBox]]] = []
     for t, detections in frames:
@@ -42,7 +43,7 @@ def track_clip(
             found = [d for d in detections if d.label == label]
             tlbrs = np.array([(x, y, x + w, y + h) for x, y, w, h in (d.box for d in found)])
             scores = np.array([d.score for d in found])
-            for track in tracker.update(tlbrs.reshape(-1, 4), scores, found):
+            for track in tracker.update(tlbrs.reshape(-1, 4), scores):
                 x1, y1, x2, y2 = (float(v) for v in np.clip(track.tlbr, 0.0, 1.0))
                 if x2 > x1 and y2 > y1:
                     box = (x1, y1, x2 - x1, y2 - y1)

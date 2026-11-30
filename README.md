@@ -311,6 +311,10 @@ samples/            videos for the fake cameras (not committed; scripts/fetch_sa
 - [store-aisle-detection.mp4](https://github.com/intel-iot-devkit/sample-videos) from intel-iot-devkit
   (CC BY 4.0), for the demo camera and the screenshot above.
 - [Inter](https://rsms.me/inter/) (SIL Open Font License) is bundled for the console.
+- Box tracking adapts [ByteTrack](https://github.com/ifzhang/ByteTrack) (MIT) with a step from
+  [OC-SORT](https://github.com/noahcao/OC_SORT) (MIT) and Kalman steps from
+  [filterpy](https://github.com/rlabbe/filterpy) (MIT), and uses [lap](https://github.com/gatagat/lap)
+  (BSD-2-Clause). Licence texts in [LICENSES/](LICENSES).
 
 ## License
 

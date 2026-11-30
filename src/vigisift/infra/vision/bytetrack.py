@@ -1,20 +1,17 @@
 """ByteTrack: follow detected objects from frame to frame, through occlusion.
 
-Adapted from ByteTrack (https://github.com/ifzhang/ByteTrack, yolox/tracker/), MIT License,
-Copyright (c) 2021 Yifu Zhang. The algorithm and its thresholds are kept as published; the
-changes are only what this project needs: one file; numpy in place of torch, cython_bbox and
-scipy; track ids from the caller instead of a process-wide counter; removed tracks not kept.
+Adapted from ByteTrack (github.com/ifzhang/ByteTrack, yolox/tracker/, MIT) with one step from
+OC-SORT (github.com/noahcao/OC_SORT, MIT): a confident detection left unmatched is tried
+against each unmatched track's last seen box, so a person who stood still while hidden is
+found where they were seen. The Kalman steps follow filterpy (github.com/rlabbe/filterpy,
+MIT); ByteTrack's own filter comes from deep_sort, which is GPL-3.0. Licences: LICENSES/.
 
-One step is added from OC-SORT (https://github.com/noahcao/OC_SORT, MIT License, Copyright
-(c) 2022 Jinkun Cao), its observation-centric recovery: a confident detection left unmatched
-is tried against each unmatched track's LAST SEEN box. A person who stood still while hidden
-reappears where they were seen, not where the filter drifted to. And like OC-SORT, a lost track
-isn't dropped for overlapping a visible one (see the end of `update`).
-
-ByteTrack's idea: confident detections start and continue tracks; faint ones (a person half
-hidden behind another scores low) can only continue a track, so a partly hidden person keeps
-their ID without faint false boxes starting new ones. A Kalman filter predicts where each
-track moves while it's unseen, and a lost track is kept `track_buffer` frames to be re-found.
+Deviations from ByteTrack, each needed here:
+- numpy in place of torch, cython_bbox and scipy; IoU without cython_bbox's +1 pixel (boxes
+  are fractions of the frame);
+- track ids from the caller, not a process-wide counter;
+- a lost track isn't dropped for overlapping a visible one (as in OC-SORT): that is exactly a
+  person hidden behind someone walking past.
 """
 
 from collections.abc import Callable
@@ -35,79 +32,62 @@ class TrackState(IntEnum):
 
 
 class KalmanFilter:
-    """Constant-velocity Kalman filter over (centre x, centre y, aspect ratio, height)."""
+    """Constant-velocity filter over (centre x, centre y, aspect ratio, height).
+
+    Motion model and noise levels are ByteTrack's; predict and update are filterpy's
+    `KalmanFilter.predict` and `update` (Joseph-form covariance update).
+    """
 
     def __init__(self) -> None:
-        ndim, dt = 4, 1.0
-        self._motion_mat = np.eye(2 * ndim, 2 * ndim)
+        ndim = 4
+        self._F = np.eye(2 * ndim)
         for i in range(ndim):
-            self._motion_mat[i, ndim + i] = dt
-        self._update_mat = np.eye(ndim, 2 * ndim)
-        # Uncertainty relative to the box height, as published.
-        self._std_weight_position = 1.0 / 20
-        self._std_weight_velocity = 1.0 / 160
+            self._F[i, ndim + i] = 1.0
+        self._H = np.eye(ndim, 2 * ndim)
+        # Uncertainty relative to the box height (ByteTrack's weights).
+        self._std_position = 1.0 / 20
+        self._std_velocity = 1.0 / 160
 
     def initiate(self, measurement: FloatArray) -> tuple[FloatArray, FloatArray]:
-        mean = np.r_[measurement, np.zeros_like(measurement)]
         h = measurement[3]
-        std = [
-            2 * self._std_weight_position * h,
-            2 * self._std_weight_position * h,
-            1e-2,
-            2 * self._std_weight_position * h,
-            10 * self._std_weight_velocity * h,
-            10 * self._std_weight_velocity * h,
-            1e-5,
-            10 * self._std_weight_velocity * h,
-        ]
-        return mean, np.diag(np.square(std))
+        p, v = self._std_position * h, self._std_velocity * h
+        std = [2 * p, 2 * p, 1e-2, 2 * p, 10 * v, 10 * v, 1e-5, 10 * v]
+        return np.r_[measurement, np.zeros_like(measurement)], np.diag(np.square(std))
 
-    def predict(self, mean: FloatArray, covariance: FloatArray) -> tuple[FloatArray, FloatArray]:
-        h = mean[3]
-        std_pos = [self._std_weight_position * h, self._std_weight_position * h, 1e-2]
-        std_pos.append(self._std_weight_position * h)
-        std_vel = [self._std_weight_velocity * h, self._std_weight_velocity * h, 1e-5]
-        std_vel.append(self._std_weight_velocity * h)
-        motion_cov = np.diag(np.square(np.r_[std_pos, std_vel]))
-        mean = np.dot(mean, self._motion_mat.T)
-        covariance = (
-            np.linalg.multi_dot((self._motion_mat, covariance, self._motion_mat.T)) + motion_cov
-        )
-        return mean, covariance
-
-    def project(self, mean: FloatArray, covariance: FloatArray) -> tuple[FloatArray, FloatArray]:
-        h = mean[3]
-        std = [self._std_weight_position * h, self._std_weight_position * h, 1e-1]
-        std.append(self._std_weight_position * h)
-        innovation_cov = np.diag(np.square(std))
-        projected = np.linalg.multi_dot((self._update_mat, covariance, self._update_mat.T))
-        return np.dot(self._update_mat, mean), projected + innovation_cov
+    def predict(self, x: FloatArray, P: FloatArray) -> tuple[FloatArray, FloatArray]:  # noqa: N803
+        h = x[3]
+        p, v = self._std_position * h, self._std_velocity * h
+        Q = np.diag(np.square([p, p, 1e-2, p, v, v, 1e-5, v]))  # noqa: N806
+        return self._F @ x, self._F @ P @ self._F.T + Q
 
     def update(
-        self, mean: FloatArray, covariance: FloatArray, measurement: FloatArray
+        self,
+        x: FloatArray,
+        P: FloatArray,  # noqa: N803
+        z: FloatArray,
     ) -> tuple[FloatArray, FloatArray]:
-        projected_mean, projected_cov = self.project(mean, covariance)
-        # K = P Hᵀ S⁻¹, solved directly (the original uses a Cholesky solve from scipy).
-        kalman_gain = np.linalg.solve(projected_cov, np.dot(covariance, self._update_mat.T).T).T
-        innovation = measurement - projected_mean
-        new_mean = mean + np.dot(innovation, kalman_gain.T)
-        new_covariance = covariance - np.linalg.multi_dot(
-            (kalman_gain, projected_cov, kalman_gain.T)
-        )
-        return new_mean, new_covariance
+        h = x[3]
+        p = self._std_position * h
+        R = np.diag(np.square([p, p, 1e-1, p]))  # noqa: N806
+        H = self._H  # noqa: N806
+        y = z - H @ x
+        PHT = P @ H.T  # noqa: N806
+        S = H @ PHT + R  # noqa: N806
+        K = PHT @ np.linalg.inv(S)  # noqa: N806
+        I_KH = np.eye(len(x)) - K @ H  # noqa: N806
+        return x + K @ y, I_KH @ P @ I_KH.T + K @ R @ K.T
 
 
 class STrack:
     """One followed object: its Kalman state, latest score and the detection it came from."""
 
-    def __init__(self, tlwh: FloatArray, score: float, data: Any = None) -> None:
+    def __init__(self, tlwh: FloatArray, score: float) -> None:
         self._tlwh = np.asarray(tlwh, dtype=np.float64)
         self.kalman_filter: KalmanFilter | None = None
         self.mean: FloatArray | None = None
         self.covariance: FloatArray | None = None
         self.is_activated = False
         self.score = score
-        self.data = data
         self.tracklet_len = 0
         self.track_id = 0
         self.state = TrackState.NEW
@@ -152,7 +132,6 @@ class STrack:
         self.state = TrackState.TRACKED
         self.is_activated = True
         self.score = new_track.score
-        self.data = new_track.data
         self.last_observation = new_track.tlbr
 
     @property
@@ -185,7 +164,7 @@ class STrack:
 
 class BYTETracker:
     """
-    `track_thresh`: detections at or above it are confident; from 0.1 to it, faint. New tracks
+    `track_thresh`: detections above it are confident; from 0.1 to it, faint. New tracks
     need `track_thresh + 0.1`. `track_buffer`: frames a lost track is kept, at 30 frames a
     second (scaled to `frame_rate`).
     """
@@ -210,7 +189,7 @@ class BYTETracker:
         counter = iter(range(1, 1 << 62))
         self._next_id = next_id or (lambda: next(counter))
 
-    def update(self, tlbrs: FloatArray, scores: FloatArray, data: list[Any]) -> list[STrack]:
+    def update(self, tlbrs: FloatArray, scores: FloatArray) -> list[STrack]:
         """One frame's detections (boxes as x1, y1, x2, y2); returns the tracks shown now."""
         self.frame_id += 1
         activated_stracks: list[STrack] = []
@@ -221,13 +200,13 @@ class BYTETracker:
         remain = scores > self.track_thresh
         second = np.logical_and(scores > 0.1, scores < self.track_thresh)
         detections = [
-            STrack(_tlbr_to_tlwh(b), float(s), d)
-            for b, s, d, keep in zip(tlbrs, scores, data, remain, strict=True)
+            STrack(_tlbr_to_tlwh(b), float(s))
+            for b, s, keep in zip(tlbrs, scores, remain, strict=True)
             if keep
         ]
         detections_second = [
-            STrack(_tlbr_to_tlwh(b), float(s), d)
-            for b, s, d, keep in zip(tlbrs, scores, data, second, strict=True)
+            STrack(_tlbr_to_tlwh(b), float(s))
+            for b, s, keep in zip(tlbrs, scores, second, strict=True)
             if keep
         ]
 
@@ -264,7 +243,8 @@ class BYTETracker:
                 refind_stracks.append(track)
 
         # OC-SORT's recovery: confident leftovers against the unmatched tracks' last seen boxes,
-        # IoU at least 0.3 (OC-SORT's iou_threshold).
+        # IoU at least 0.3 (OC-SORT's iou_threshold; thresholded assignment, which differs from
+        # OC-SORT's only on ties).
         leftover_tracks = [r_tracked[i] for i in u_r_tracked] + still_lost
         leftover_dets = [detections[i] for i in u_detection]
         dists = 1 - ious(
@@ -318,8 +298,7 @@ class BYTETracker:
         self.lost_stracks = sub_stracks(self.lost_stracks, self.tracked_stracks)
         self.lost_stracks.extend(lost_stracks)
         self.lost_stracks = sub_stracks(self.lost_stracks, self.removed_stracks)
-        # The original keeps every removed track forever; only the ids are needed.
-        self.removed_stracks = removed_stracks
+        self.removed_stracks.extend(removed_stracks)
         # ByteTrack also drops a lost track whose predicted box overlaps a visible one, as a
         # duplicate. That is exactly a person hidden behind the one walking past them, so the
         # step is left out, as OC-SORT does: the hidden person is found again when they step out.

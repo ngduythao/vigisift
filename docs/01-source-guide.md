@@ -36,7 +36,7 @@ Dependencies only point inward: `domain` ← `ports` ← `features`, while `infr
 | 12 | `features/review/repository.py` | Operator verdicts, AI against people, label export |
 | 13 | `domain/rules.py`, `features/rules/apply.py`, `sync.py` | Per-camera rules, pushing to Frigate, detecting drift |
 | 14 | `domain/evaluation.py`, `scripts/eval_alerts.py` | Measuring the whole system on labelled video |
-| 15 | `domain/boxes.py`, `infra/vision/yolo.py`, `infra/vision/bytetrack.py`, `features/alerts/boxes.py` | Boxes over a clip: YOLOv9-t again on 10 frames a second (Frigate keeps no box per frame), IDs from ByteTrack (adapted, with OC-SORT's re-finding), worked out once per clip and cached; the page slides each box between analysed frames |
+| 15 | `domain/boxes.py`, `infra/vision/yolo.py`, `infra/vision/tracking.py`, `infra/vision/bytetrack.py`, `features/alerts/boxes.py` | Boxes over a clip: YOLOv9-t again on 10 frames a second (Frigate keeps no box per frame), IDs from ByteTrack (adapted, with OC-SORT's re-finding), worked out once per clip and cached; the page slides each box between analysed frames |
 | 16 | `bootstrap.py`, `app.py`, `background.py` | Wiring real adapters to ports; each feature's `jobs.py` lists its periodic jobs; `infra/mqtt/client.py` has MQTT's thread trap |
 
 ---
