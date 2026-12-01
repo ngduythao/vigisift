@@ -11,7 +11,7 @@ async def on_status(runtime: Runtime, topic: str, raw: str) -> None:
     try:
         device_id = topics.device_id(topic, "status")
         online = parse_status(raw)
-    except (topics.InvalidTopicError, InvalidStatusError):
+    except topics.InvalidTopicError, InvalidStatusError:
         return
 
     async with runtime.session() as session:
@@ -29,7 +29,7 @@ async def on_ack(runtime: Runtime, topic: str, raw: str) -> None:
     try:
         device_id = topics.device_id(topic, "ack")
         ack = Ack.model_validate_json(raw)
-    except (topics.InvalidTopicError, ValidationError):
+    except topics.InvalidTopicError, ValidationError:
         return
 
     async with runtime.session() as session:

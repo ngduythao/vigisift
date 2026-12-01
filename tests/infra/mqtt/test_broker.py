@@ -18,7 +18,7 @@ def _client(username: str, password: str, **will: object) -> paho.Client:
     return client
 
 
-def _listen(topic: str) -> tuple[paho.Client, "queue.Queue[tuple[str, str]]"]:
+def _listen(topic: str) -> tuple[paho.Client, queue.Queue[tuple[str, str]]]:
     received: queue.Queue[tuple[str, str]] = queue.Queue()
     ready = threading.Event()
     listener = _client("vigisift", "vigisift")
@@ -32,7 +32,7 @@ def _listen(topic: str) -> tuple[paho.Client, "queue.Queue[tuple[str, str]]"]:
 
 
 def _collect_until(
-    received: "queue.Queue[tuple[str, str]]", wanted: str, seconds: float
+    received: queue.Queue[tuple[str, str]], wanted: str, seconds: float
 ) -> list[str]:
     """Collect every payload received until `wanted` is seen (or time runs out)."""
     seen: list[str] = []

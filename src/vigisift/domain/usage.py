@@ -37,7 +37,7 @@ class LlmUsage:
             + self.cache_write_tokens
         )
 
-    def __add__(self, other: "LlmUsage") -> "LlmUsage":
+    def __add__(self, other: LlmUsage) -> LlmUsage:
         return LlmUsage(
             model=self.model if self.model == other.model else f"{self.model}+{other.model}",
             input_tokens=self.input_tokens + other.input_tokens,

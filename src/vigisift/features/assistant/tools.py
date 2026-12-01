@@ -118,7 +118,7 @@ class Toolbox:
         self._operator_id = operator_id
 
     @classmethod
-    def from_runtime(cls, runtime: Runtime, operator_id: int) -> "Toolbox":
+    def from_runtime(cls, runtime: Runtime, operator_id: int) -> Toolbox:
         return cls(runtime.session, runtime.presence, runtime.confirmations, operator_id)
 
     async def run(self, name: str, raw_input: Any) -> ToolOutcome:
