@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vigisift.domain.device import CommandStatus, DeviceState, validate_transition
 from vigisift.domain.events import EventType
 from vigisift.features.devices import repository
+from vigisift.features.shared import rows_affected
 from vigisift.features.topics import command_topic
 from vigisift.ports.messaging import MqttClient
 
@@ -70,7 +71,7 @@ _BY_ID = text(f"SELECT {_COLUMNS} FROM commands WHERE id = :id")
 class CommandService:
     """A command's lifecycle: send it (QoS 1), settle on ack, expire on silence."""
 
-    def __init__(self, session: AsyncSession, mqtt: MqttClient, timeout_sec: int = 30) -> None:
+    def __init__(self, session: AsyncSession, mqtt: MqttClient, *, timeout_sec: int) -> None:
         self._session = session
         self._mqtt = mqtt
         self._timeout_sec = timeout_sec
@@ -164,7 +165,7 @@ class CommandService:
         )
         return next((_command(row) for row in rows), None)
 
-    async def expire(self, timeout_sec: int) -> list[Command]:
+    async def expire(self) -> list[Command]:
         """Mark overdue commands with no ack as TIMED_OUT.
 
         Every instance runs this sweep; the conditional UPDATE means each command changes
@@ -177,7 +178,7 @@ class CommandService:
                 " AND created_at < now() - make_interval(secs => :timeout)"
                 f" RETURNING {_COLUMNS}"
             ),
-            {"timeout": timeout_sec},
+            {"timeout": self._timeout_sec},
         )
         return [_command(row) for row in rows]
 
@@ -213,4 +214,4 @@ async def delete_finished_before(session: AsyncSession, cutoff: datetime, limit:
         ),
         {"cutoff": cutoff, "limit": limit},
     )
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return rows_affected(result)

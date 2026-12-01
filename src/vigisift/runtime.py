@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vigisift.config import Settings
-from vigisift.features.telemetry.hub import TelemetryHub
+from vigisift.features.telemetry.hub import EventHub
 from vigisift.ports.cache import (
     BoxCache,
     Confirmations,
@@ -37,7 +37,7 @@ class Runtime:
     settings: Settings
     session: SessionScope
     mqtt: MqttClient
-    hub: TelemetryHub
+    hub: EventHub
     events: EventBus
     presence: Presence
     cooldown: Cooldown

@@ -98,7 +98,7 @@ def test_an_unknown_message_type_is_refused() -> None:
 
 
 def test_the_site_comes_from_the_topic() -> None:
-    assert topics.frigate_site("frigate/kho-banh/reviews", "reviews") == "kho-banh"
+    assert topics.frigate_site("frigate/bakery-store/reviews", "reviews") == "bakery-store"
 
 
 @pytest.mark.parametrize(

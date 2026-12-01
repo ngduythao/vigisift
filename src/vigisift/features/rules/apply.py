@@ -17,16 +17,16 @@ log = logging.getLogger(__name__)
 PUSH_TIMEOUT_SEC = 30
 
 
-async def detect_drift(session: SessionScope, frigate: FrigateApi, site: FrigateSite) -> list[str]:
-    """Compare applied rules with the RUNNING Frigate config. Returns cameras that drifted.
+async def detect_drift(session: SessionScope, frigate: FrigateApi, site: FrigateSite) -> None:
+    """Compare applied rules with the RUNNING Frigate config; queue drifted cameras again.
 
     If someone edits or restores Frigate's config.yml, VigiSift still thinks the rules are
-    applied; re-reading the real config each reconcile pass is the only way to know.
+    applied; re-reading the real config each rule-sync pass is the only way to know.
     """
     async with session() as db:
         expected = await repository.applied(db, site.id)
     if not expected:
-        return []
+        return
     running = await frigate.review_rules(site)
     drifted = [
         row
@@ -37,7 +37,6 @@ async def detect_drift(session: SessionScope, frigate: FrigateApi, site: Frigate
         log.warning("camera rule %s/%s drifted from Frigate, pushing again", site.id, row["camera"])
         async with session() as db:
             await repository.forget_applied(db, site.id, row["camera"], row["sha"])
-    return [row["camera"] for row in drifted]
 
 
 async def push_pending(

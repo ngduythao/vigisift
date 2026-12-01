@@ -1,17 +1,17 @@
 import logging
 from datetime import datetime
-from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vigisift.domain.usage import PRICES_PER_MTOK, LlmUsage, cost_usd
+from vigisift.features.shared import rows_affected
 
 log = logging.getLogger(__name__)
 _unpriced: set[str] = set()
 
 
-async def record_call(session: AsyncSession, purpose: str, usage: LlmUsage) -> Decimal:
+async def record_call(session: AsyncSession, purpose: str, usage: LlmUsage) -> None:
     cost = cost_usd(usage)
     local = usage.model.startswith("ollama:")
     if usage.model not in PRICES_PER_MTOK and not local and usage.model not in _unpriced:
@@ -35,7 +35,6 @@ async def record_call(session: AsyncSession, purpose: str, usage: LlmUsage) -> D
             "cost": cost,
         },
     )
-    return cost
 
 
 async def delete_older_than(session: AsyncSession, cutoff: datetime, limit: int) -> int:
@@ -46,4 +45,4 @@ async def delete_older_than(session: AsyncSession, cutoff: datetime, limit: int)
         ),
         {"cutoff": cutoff, "limit": limit},
     )
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return rows_affected(result)

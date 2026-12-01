@@ -54,9 +54,8 @@ async def state_reported_since_offline(session: AsyncSession, device_id: str) ->
     )
 
 
-async def set_state(session: AsyncSession, device_id: str, state: DeviceState) -> bool:
-    row = await session.execute(
-        text("UPDATE devices SET state = :state, updated_at = now() WHERE id = :id RETURNING id"),
+async def set_state(session: AsyncSession, device_id: str, state: DeviceState) -> None:
+    await session.execute(
+        text("UPDATE devices SET state = :state, updated_at = now() WHERE id = :id"),
         {"state": state.value, "id": device_id},
     )
-    return row.scalar_one_or_none() is not None

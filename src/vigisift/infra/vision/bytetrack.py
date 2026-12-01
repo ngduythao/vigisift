@@ -88,11 +88,9 @@ class STrack:
         self.covariance: FloatArray | None = None
         self.is_activated = False
         self.score = score
-        self.tracklet_len = 0
         self.track_id = 0
         self.state = TrackState.NEW
         self.frame_id = 0
-        self.start_frame = 0
         # The last detection matched to this track (OC-SORT's recovery step), as x1, y1, x2, y2.
         self.last_observation = self.tlbr
 
@@ -107,21 +105,17 @@ class STrack:
         self.kalman_filter = kalman_filter
         self.track_id = track_id
         self.mean, self.covariance = kalman_filter.initiate(self.tlwh_to_xyah(self._tlwh))
-        self.tracklet_len = 0
         self.state = TrackState.TRACKED
         if frame_id == 1:
             self.is_activated = True
         self.frame_id = frame_id
-        self.start_frame = frame_id
 
     def re_activate(self, new_track: STrack, frame_id: int) -> None:
         self._update_state(new_track)
-        self.tracklet_len = 0
         self.frame_id = frame_id
 
     def update(self, new_track: STrack, frame_id: int) -> None:
         self.frame_id = frame_id
-        self.tracklet_len += 1
         self._update_state(new_track)
 
     def _update_state(self, new_track: STrack) -> None:

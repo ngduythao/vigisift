@@ -33,16 +33,19 @@ async def on_ack(runtime: Runtime, topic: str, raw: str) -> None:
         return
 
     async with runtime.session() as session:
-        resolved = await CommandService(session, runtime.mqtt).resolve(device_id, ack)
+        resolved = await CommandService(
+            session, runtime.mqtt, timeout_sec=runtime.settings.command_timeout_sec
+        ).resolve(device_id, ack)
     if resolved is not None:
         await runtime.events.publish(resolved.event())
 
 
 async def expire_commands(runtime: Runtime) -> int:
     async with runtime.session() as session:
-        expired = await CommandService(session, runtime.mqtt).expire(
-            runtime.settings.command_timeout_sec
+        service = CommandService(
+            session, runtime.mqtt, timeout_sec=runtime.settings.command_timeout_sec
         )
+        expired = await service.expire()
     for command in expired:
         await runtime.events.publish(command.event())
     return len(expired)

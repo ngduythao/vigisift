@@ -12,7 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from vigisift.config import Settings
-from vigisift.features.telemetry.hub import TelemetryHub
+from vigisift.features.telemetry.hub import EventHub
 from vigisift.infra.cache.boxes import RedisBoxCache
 from vigisift.infra.cache.budget import RedisTokenBudget
 from vigisift.infra.cache.confirmations import RedisConfirmations
@@ -114,7 +114,7 @@ def build_runtime(
     settings: Settings,
     engine: AsyncEngine,
     redis: Redis,
-    hub: TelemetryHub,
+    hub: EventHub,
     events: EventBus,
     *,
     mqtt: MqttClient | None = None,

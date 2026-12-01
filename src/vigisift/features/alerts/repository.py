@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from vigisift.domain.alert import AlertUpdate, Severity, review_link
+from vigisift.features.shared import rows_affected
 from vigisift.ports.frigate import FrigateSite
 
 # An alert as operators see it: the `alert_list` view in schema.sql.
@@ -413,4 +414,4 @@ async def delete_expired(
     result = await session.execute(
         _DELETE_EXPIRED, {"cutoff": cutoff, "reviewed_cutoff": reviewed_cutoff, "limit": limit}
     )
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return rows_affected(result)

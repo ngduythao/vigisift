@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vigisift.domain.device import DeviceState
 from vigisift.features.devices import repository
+from vigisift.features.shared import rows_affected
 
 # Readings beyond `state` are stored and sent to every console as they are, so a bound on
 # them: a device can't fill the database or the browsers' sockets.
@@ -75,4 +76,4 @@ async def delete_older_than(session: AsyncSession, cutoff: datetime, limit: int)
         ),
         {"cutoff": cutoff, "limit": limit},
     )
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return rows_affected(result)

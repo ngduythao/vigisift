@@ -125,7 +125,7 @@ CREATE INDEX IF NOT EXISTS idx_verdicts_decided ON alert_verdicts (decided_at DE
 
 -- Each camera's suspicion rules. VigiSift holds the truth; Frigate receives them
 -- built into a prompt. `applied_sha` is the version Frigate last received: differing
--- from `sha` means a push is pending (Frigate off, network down), and reconcile retries.
+-- from `sha` means a push is pending (Frigate off, network down), and rule sync retries.
 CREATE TABLE IF NOT EXISTS camera_rules (
     site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
     camera      TEXT NOT NULL CHECK (camera ~ '^[A-Za-z0-9_-]{1,64}$'),

@@ -1,10 +1,10 @@
 import json
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy import text
-from starlette.websockets import WebSocketDisconnect
 
 from tests.conftest import DATABASE_URL, PASSWORD, PASSWORD_HASH, SEED
 from tests.fakes.ports import FakeFrigateApi, FakeMqttClient

@@ -74,7 +74,7 @@ async def confirm(
     if pending is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="confirmation_not_found_or_expired")
     return await submit_command(
-        CommandService(session, runtime.mqtt, runtime.settings.command_timeout_sec),
+        CommandService(session, runtime.mqtt, timeout_sec=runtime.settings.command_timeout_sec),
         pending.device_id,
         pending.action,
         f"assistant-{confirmation_id}",

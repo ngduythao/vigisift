@@ -7,14 +7,9 @@ rtsp: yes
 rtspAddress: :8554
 rtspTransports: [tcp]
 
-hls: yes
-hlsAddress: :8888
-hlsVariant: lowLatency
-
-webrtc: yes
-webrtcAddress: :8889
-webrtcLocalUDPAddress: :8189
-webrtcAdditionalHosts: [127.0.0.1]
+# Live viewing goes through Frigate; MediaMTX only serves the fake cameras over RTSP.
+hls: no
+webrtc: no
 
 rtmp: no
 srt: no
