@@ -753,9 +753,10 @@ function boxesAt(data, t) {
   // last boxes stay up for half of it rather than drifting through footage that isn't there.
   if (gap > 1) return t - now.t <= gap / 2 ? now.boxes : [];
   const k = Math.min(Math.max((t - now.t) / gap, 0), 1);
-  const later = new Map(next.boxes.map((b) => [b[0], b]));
+  // Ids are numbered per label (person #1, backpack #1): a box is the same object by both.
+  const later = new Map(next.boxes.map((b) => [`${b[1]}#${b[0]}`, b]));
   return now.boxes.map((b) => {
-    const n = later.get(b[0]);
+    const n = later.get(`${b[1]}#${b[0]}`);
     return n ? [b[0], b[1], b[2], ...b.slice(3).map((v, i) => v + (n[3 + i] - v) * k)] : b;
   });
 }

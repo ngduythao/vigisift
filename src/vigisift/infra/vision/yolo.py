@@ -37,6 +37,9 @@ LABELS = {0: "person", 24: "backpack", 26: "handbag", 28: "suitcase"}
 TRACK_SCORE = {"person": 0.4, "backpack": 0.3, "handbag": 0.3, "suitcase": 0.3}
 # Fainter boxes, down to ByteTrack's 0.1, only continue tracks: a half-hidden person keeps a box.
 FAINT_SCORE = 0.1
+# Frigate's per-label `threshold` for its true-positive rule (default 0.7). People at 0.6: on the
+# demo clips 0.7 hid a real person (0.61) while every false track stayed under 0.55.
+TRUE_POSITIVE = {"person": 0.6, "backpack": 0.7, "handbag": 0.7, "suitcase": 0.7}
 NMS_IOU = 0.45
 _PAD = 114  # the grey YOLO is trained to see as "no image" around a letterboxed frame
 
@@ -199,7 +202,9 @@ class YoloClipBoxer:
             analysed.append((frame.t, self.detect(frame)))
         if not analysed:
             raise ClipUnreadableError("no frames")
-        return track_clip(*size, self._step, analysed, track_score=TRACK_SCORE)
+        return track_clip(
+            *size, self._step, analysed, track_score=TRACK_SCORE, true_positive=TRUE_POSITIVE
+        )
 
     async def boxes(self, clip: bytes) -> ClipBoxes:
         return await asyncio.get_running_loop().run_in_executor(
