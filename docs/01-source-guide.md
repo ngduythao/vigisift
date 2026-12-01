@@ -56,8 +56,8 @@ doesn't block the others.
 
 **Stay up when a dependency misbehaves.** A bad MQTT message is dropped (paho used to die on it);
 each topic has its own bounded queue; commands are committed before they're published and carry
-`expires_at`; the Valkey listener reconnects and tells consoles to `resync`. `GET /healthz` reports
-both connections.
+`expires_at`; the Valkey listener reconnects and tells consoles to `resync`. `GET /healthz` answers
+503 while MQTT or Valkey is down.
 
 **One identity per site.** A site's Frigate may write only under `frigate/<site>/#`; VigiSift only
 reads. A real-broker test checks it.
@@ -75,7 +75,7 @@ motion, then detection, then one VLM summary per alert, run locally.
 ## Try it
 
 ```bash
-make up && make check && make run    # http://127.0.0.1:8000
+make up && make seed && make run     # seed prints the admin password; http://127.0.0.1:8000
 uv run python scripts/simulate_device.py lamp-1
 read -rsp 'Password: ' pw && printf '{"username":"<you>","password":"%s"}' "$pw" |
   curl -c jar -H 'Content-Type: application/json' -d @- http://127.0.0.1:8000/auth/login

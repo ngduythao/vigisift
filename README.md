@@ -27,11 +27,8 @@ operator. Full record: [docs/03-eval.md](docs/03-eval.md).
 
 ## How it works
 
-Each site runs Frigate, which detects people, records, and has a local vision model summarise each
-alert. VigiSift gathers alerts from every site exactly once (in any arrival order), lets operators
-judge them, keeps per-camera rules of what counts as suspicious in sync with each Frigate, and
-measures the pipeline on labelled video. It also has a small MQTT device backend and an assistant
-whose actions a person confirms. Everything runs locally; the Claude API is optional.
+Each site's Frigate detects, records and summarises alerts with a local vision model; VigiSift
+gathers them across sites for operators to judge. Everything runs locally; Claude is optional.
 
 ```mermaid
 flowchart LR
@@ -52,11 +49,11 @@ flowchart LR
 |---|---|
 | Console | queue (most suspicious first), clips with detector boxes, verdicts, live updates, AI-vs-operator metrics |
 | Camera rules | normal / suspicious / critical activity per camera, pushed to Frigate and re-pushed after drift |
-| Rule check | the model picks which of the camera's own indicators a summary matches; that sets the level |
+| Rule check | the model picks which of the camera's own indicators a summary matches; that can raise the level |
 | Alerts | Frigate's review messages merged into one row per review; a 5-minute catch-up reads back what MQTT missed |
 | Eval | labelled clips through a fake camera into real Frigate, scored per layer (`scripts/eval_alerts.py`) |
 | Devices | telemetry, commands with ack and timeout, presence |
-| Assistant | tool loop on Ollama or Claude, daily token budget; the same tools read-only over MCP |
+| Assistant | tool loop on Ollama or Claude (daily token budget for Claude); the same tools read-only over MCP |
 
 ## Run
 
@@ -65,6 +62,7 @@ The [live demo](https://vigisift-demo.vercel.app) needs no server ([demo/](demo/
 Development:
 
 ```bash
+cp .env.example .env
 make install
 make up        # postgres, mosquitto, valkey
 make seed
@@ -82,35 +80,44 @@ ollama pull qwen3-vl:8b-instruct
 make demo      # http://127.0.0.1:8000, Frigate at :8971
 ```
 
-`make demo` prints a random `admin` password once; add operators with
-`uv run python scripts/create_operator.py <username> "<name>" [--admin]`. Frigate's admin password
-is in `docker compose logs frigate`. `make` passes your time zone to Frigate; with plain
-`docker compose`, set `TZ`. Frigate's config is copied once from
+`make seed` and `make demo` print a random `admin` password once; add operators or reset a password
+with `uv run python scripts/create_operator.py <username> "<name>" [--admin]`. Frigate's admin
+password is in `docker compose logs frigate`. The fake camera loops with a 60 s gap: expect an alert
+with a summary about every 2 minutes. `make` passes your time zone to Frigate; with plain
+`docker compose` set `TZ` (e.g. `TZ=Asia/Ho_Chi_Minh`), or the prompt, warier at night, gets UTC. Frigate's config is copied once from
 `deploy/frigate/config.template.yml` to `deploy/frigate/config/` (not in git: Frigate rewrites it
 when rules are pushed).
 
 ### Options
 
-- **Detector on Apple Silicon.** Same detection, ~43% CPU instead of ~99%: install
-  [apple-silicon-detector](https://github.com/frigate-nvr/apple-silicon-detector) next to this repo
-  (Python 3.11 venv), export `yolov9-t-320.onnx` into `deploy/frigate/config/model_cache/`
-  (Frigate's docs, without `onnx-simplifier`), run `make detector`, and switch the `detectors`
-  and `model` blocks as `deploy/frigate/config.template.yml` shows. Its socket has no
-  authentication, so it listens on 127.0.0.1 only.
-- **Boxes over clips.** Set `BOX_MODEL_PATH=/models/yolov9-t-320.onnx` (the same file). VigiSift
-  runs YOLOv9-t at 10 frames/s when an alert is first opened (~1.3 s per 17 s of clip) and caches
-  the boxes 7 days. Tracking is ByteTrack with OC-SORT's re-finding; as in Frigate, an object is
-  drawn only if the median of 10 scores reaches 0.6 (people) or 0.7 (bags). Clips over
-  `BOX_MAX_CLIP_MB` (100) or past 10 minutes play without boxes.
-- **Another site.** `uv run python scripts/register_site.py <id> "<name>" --ui-url ... --api-url ...`
-  prints the Frigate MQTT settings and ACL block. Give VigiSift a Frigate admin account with
-  `FRIGATE_CREDENTIALS='{"<id>": {"user": "...", "password": "..."}}'`, over a private network.
+- **Detector on Apple Silicon.** Same detection, ~43% CPU instead of ~99%. Clone
+  [apple-silicon-detector](https://github.com/frigate-nvr/apple-silicon-detector) to
+  `../apple-silicon-detector` and install it in a venv named `venv` (`uv venv --python 3.11 venv`,
+  then `VIRTUAL_ENV=$PWD/venv uv pip install -r requirements.txt`). Export `yolov9-t-320.onnx` with
+  the Docker build in Frigate's Apple Silicon docs (step 2), dropping `onnx-simplifier` and
+  `--simplify` (they don't build on arm64), into `deploy/frigate/config/model_cache/`. Run
+  `make detector`, switch the `detectors` and `model` blocks in `deploy/frigate/config/config.yml`
+  as the comments show, and restart Frigate. Its socket has no authentication, so it listens on
+  127.0.0.1 only.
+- **Boxes over clips.** Set `BOX_MODEL_PATH=/models/yolov9-t-320.onnx` under compose (outside
+  Docker, the host path as in `.env.example`) and restart the api. VigiSift runs YOLOv9-t at 10
+  frames/s when an alert is first opened (~1.3 s per 17 s of clip) and caches the boxes 7 days; a
+  second pass, so they can differ a little from what Frigate saw. Tracking is ByteTrack with
+  OC-SORT's re-finding; as in Frigate, an object is drawn only if the median of 10 scores reaches
+  0.6 (people) or 0.7 (bags). Clips over `BOX_MAX_CLIP_MB` (100), or arriving while 4 are waiting,
+  play without boxes; only a clip's first 10 minutes get them.
+- **Another site.** Base its Frigate config on `deploy/frigate/config.template.yml`.
+  `uv run python scripts/register_site.py <id> "<name>" --ui-url ... --api-url ...` prints the MQTT
+  settings and ACL block. Give VigiSift a Frigate admin account with
+  `FRIGATE_CREDENTIALS='{"<id>": {"user": "...", "password": "..."}}'`; it can rewrite the whole
+  Frigate config, so keep that link on a private network or VPN.
 - **Assistant.** `ASSISTANT_ENABLED=true make run` (local model), or add
   `ASSISTANT_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`. `make mcp` serves the tools over stdio.
 - **Devices.** `uv run python scripts/simulate_device.py lamp-1` (password `devpass`).
 
-Data retention: alerts nobody judged, LLM calls, telemetry and finished commands go after
-`RETENTION_DAYS` (90); judged alerts after `REVIEWED_RETENTION_DAYS` (365).
+Data retention, daily: alerts nobody judged, LLM calls, telemetry and finished commands go after
+`RETENTION_DAYS` (90); judged alerts after `REVIEWED_RETENTION_DAYS` (365). Frigate deletes alert
+clips after 7 days, so older alerts keep their text only.
 
 ### Production
 
@@ -120,10 +127,11 @@ Behind a TLS reverse proxy, set:
 |---|---|
 | `SESSION_COOKIE_SECURE=true` (default outside compose) | `__Host-`, HTTPS-only session cookie |
 | `PUBLIC_ORIGIN=https://vigisift.example.com` | writes and the WebSocket must come from the console |
-| `FORWARDED_ALLOW_IPS=<proxy>` | real client IPs for sign-in throttling; `*` only if only the proxy reaches the api and it replaces `X-Forwarded-For` |
+| `FORWARDED_ALLOW_IPS=<proxy>` | real client IPs for sign-in throttling; `*` only if only the proxy reaches the api and it replaces `X-Forwarded-For` (Caddy does; nginx's `$proxy_add_x_forwarded_for` appends) |
 | `MQTT_PORT=8883`, `MQTT_TLS=true`, `MQTT_CA_FILE` | sites reach the broker over the internet |
 | new `MQTT_PASSWORD` (also in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it when deployed |
-| `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | public defaults; Postgres reads it only when its data is created |
+| every other user in `deploy/mosquitto/passwd` (devices `devpass`, `frigate-demo`) | public dev passwords: replace or remove them |
+| `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | public defaults; Postgres reads it only when its data is created, later change it with `ALTER ROLE` |
 | each Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`, `tls.enabled: true` | shown in the template; `FRIGATE_CA_FILE` for a private CA |
 
 Try it locally: `make certs`, `docker compose restart mosquitto`, then
@@ -134,11 +142,15 @@ SESSION_COOKIE_SECURE=true PUBLIC_ORIGIN=https://localhost:8443 FORWARDED_ALLOW_
   docker compose --profile tls up -d --build
 ```
 
-and open https://localhost:8443. Only the api reaches Postgres and Valkey. API docs are off unless
-`API_DOCS=true`.
+and open https://localhost:8443. For a real centre, use certificates from your own or a public CA in
+`deploy/certs/` (or let Caddy fetch one, see `deploy/caddy/Caddyfile`), publish 8883 to the sites
+and keep 1883 on localhost. Only the api reaches Postgres and Valkey. API docs are off unless
+`API_DOCS=true`. When upgrading, stop the old api first: a changed schema gives up on a lock after
+5 s and the start fails.
 
 Upgrading a stack from before the named `postgres-data` volume: copy the old data once, or the
-next `up` starts empty.
+next `up` starts empty. Valkey now has a password: if `.env` sets `REDIS_URL`, include it
+(`redis://:vigisift-dev@127.0.0.1:6380/0`).
 
 ```bash
 old=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$(docker compose ps -q postgres)")
@@ -154,8 +166,8 @@ make up
   on a person.
 - **Visible actions only.** Prompts forbid inferring intent from appearance, clothing, age, gender
   or ethnicity. No face recognition.
-- **Use video you may use.** Public or self-recorded video; no workplace footage without written
-  consent. No footage is committed here.
+- **Use video you may use.** Follow local privacy and workplace law; public or self-recorded
+  video; no workplace footage without written consent. No footage is committed here.
 - **Know where text goes.** With the Claude provider or a cloud MCP client, alert summaries leave
   the site.
 
@@ -169,7 +181,7 @@ make up
 - **Reuse before writing.** Frigate does detection and recording; proven libraries (ByteTrack) do
   the rest ([docs/02-open-source.md](docs/02-open-source.md)).
 - **QoS 1 plus idempotency.** Commands are committed before they're published and carry
-  `expires_at`, so a late command is dropped.
+  `expires_at`, so a late command is dropped (devices need a synced clock, NTP).
 - **Valkey for speed, Postgres for truth.** What may be lost lives in Valkey.
 - **Model output is untrusted.** Tool arguments are validated; tool results are data.
 - **Agents propose, humans decide.** A command waits for the operator who asked; MCP is read-only.
@@ -178,8 +190,12 @@ make up
 
 ## Not done yet
 
-- **~50 summaries per hour per vision-model machine.** Busier sites need a faster machine or
-  Frigate zones (`review.alerts.required_zones`, example in the template).
+- **~50 summaries per hour per vision-model machine.** Beyond that, alerts arrive without a summary
+  or AI flag (hard 120 s VLM timeout, Ollama runs one at a time). Busier sites need a faster machine
+  or Frigate zones (`review.alerts.required_zones`, example in the template).
+- Clips download whole before playing (Frigate's stream can't seek), so long reviews wait and use
+  memory; not tried in Safari.
+- A slow WebSocket client silently loses events (bounded queue, no backpressure).
 - **Recall is moderate and untested on real footage.** The next step is video recorded with
   consent.
 - No single sign-on; operators have local accounts.
@@ -212,7 +228,7 @@ evals/           labelled clip manifest (videos are downloaded)
 - [Frigate](https://github.com/blakeblackshear/frigate) (MIT): detection, recording, frame selection.
 - [Shoplifting Dataset (2022)](https://doi.org/10.17632/r3yjf35hzr), MNNIT (CC BY 4.0): the eval.
 - [store-aisle-detection.mp4](https://github.com/intel-iot-devkit/sample-videos), intel-iot-devkit
-  (CC BY 4.0): the demo camera.
+  (CC BY 4.0): the demo camera and the screenshot above.
 - [Inter](https://rsms.me/inter/) (SIL OFL): the console font.
 - [ByteTrack](https://github.com/ifzhang/ByteTrack), [OC-SORT](https://github.com/noahcao/OC_SORT),
   [filterpy](https://github.com/rlabbe/filterpy) (MIT) and [lap](https://github.com/gatagat/lap)

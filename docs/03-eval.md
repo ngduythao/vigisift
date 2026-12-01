@@ -27,7 +27,8 @@ VIGISIFT_USER=admin VIGISIFT_PASSWORD=... uv run python scripts/eval_alerts.py s
 
 `prepare` joins the clips (640x480, 15 fps) with 75 s of quiet between them, longer than
 Frigate keeps a review open (40 s). The video plays through the fake camera `eval_cam` into real
-Frigate; `score` reads alerts through the VigiSift API, like an operator.
+Frigate; `score` reads alerts through the VigiSift API, like an operator, warns when an alert spills
+into the next clip, and writes per-clip results to `evals/results/` (not in git).
 
 `scripts/eval_grading.py` measures only the look-and-score step offline: it sends Ollama what
 Frigate sends (prompt, 8 frames, schema) and runs the rule check. Its frames cover the whole clip,
@@ -54,16 +55,16 @@ descriptions, in minutes.
 | 5 | `lightning_threshold: 1.0` on the eval camera | dev (12) | — | — | clips without alert 3 → 0, coverage 32% → 87% |
 | 6 | run 5's fix, through Frigate | test2 | 3/20 | 0/20 | 38/40 clips had alerts |
 | 7 | 6 vs 10 frames, person crops (offline, temp 0.5) | dev | 4–7/20 | 0/20 | randomness larger than the differences |
-| 8 | temperature 0 (offline) | dev | 6 fr 2/20, 10 fr 8/20 | 1/20 | 10 frames better |
+| 8 | temperature 0 (offline) | dev | 6 fr 2/20, 10 fr 8/20 | 0/20 (6 fr), 1/20 (10 fr) | 10 frames better |
 | 9 | 10 frames, temp 0, through Frigate | test3 | 3/20 | 0/20 | 40/40 summarised |
-| 10 | `qwen3-vl:8b-instruct` (offline) | test3 | 9/20 | 0/20 | by eye, frames show 10/20 thefts clearly |
+| 10 | `qwen3-vl:8b-instruct` (offline) | test3 | 7/20 (9/20 with an 8B rule check) | 0/20 | by eye, frames show 10/20 thefts clearly |
 | 11 | 8B, 10 frames, through Frigate | test4 | 4/10 | 1/10 | too slow: 7 timeouts |
 | 12 | 8B, 8 frames (offline) | test3 | 7/20 | 0/20 | same catch, 25% faster |
-| 13 | **8B, 8 frames, through Frigate** | test3 + test4 | **13/30** | **1/30** | 59/60 summarised, 0 timeouts, ~105 s delay |
+| 13 | **8B, 8 frames, through Frigate** | test3 + test4 | **13/30** | **1/30** | 59/60 summarised, 0 timeouts, ~100 s delay |
 | 14 | stream fix; tighter "looking around" rule | test3 + test4 | 13/30; 8/30 | 1/30 | rule wording no longer helps |
 | 15 | tracking bags | test3 + test4 | 16/30 | 2/30 | within noise; not adopted |
 | 16 | "needs a look" choice (replay) | dev, test3 | unchanged | unchanged | never picked |
-| 17 | 6 frames; before/after question; zones | test3; dev, test3 | 5/20; unchanged | 1/20 | none adopted |
+| 17 | 6 frames; before/after question; zones | test3; dev, test3; store sample | 5/20; unchanged | 1/20 | none adopted |
 
 Current setup (run 13): `qwen3-vl:8b-instruct`, 8 frames, temperature 0, rules v2, rule check.
 On an M4 Pro (24 GB) a review takes ~65 s, so one machine summarises ~50 alerts an hour.
@@ -82,7 +83,7 @@ limited by a JSON enum (`features/rules/check.py`). Rule wording mattered there 
 was the eval video, not the detector: each cut changes the whole frame, Frigate takes it as
 lightning and skips detection while it recalibrates, and a still person becomes background. Only
 the eval camera sets `lightning_threshold: 1.0`. YOLOv9-t on the Neural Engine sees people as well
-as the CPU detector at ~43% instead of ~99% CPU. Check when Frigate first saw a person before
+as the CPU detector at ~43% instead of ~99% CPU (peaks 224%). Check when Frigate first saw a person before
 blaming a model.
 
 **6–9.** With detection fixed, the bottleneck became the description: the model saw the backpack

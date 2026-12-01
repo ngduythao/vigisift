@@ -7,15 +7,10 @@ store). Frigate does the camera work; VigiSift does what a multi-site centre nee
 
 ## Rules
 
-- **AI suggests, the operator decides.** A flag is a reason to watch, never a conclusion about a
-  person; no action is taken on anyone.
-- **Visible actions only.** No identity, intent or appearance as a signal; no face recognition.
+Besides the README's Responsible use and Design decisions:
+
 - **Measure false alarms before catches.** Every prompt, model or rule change reruns the eval.
 - **No monthly fees on the default path.** Claude and Frigate+ stay optional.
-- **No workplace video without written consent.** No video in git.
-- **Logic stays out of adapters.** `domain/` and `features/` reach outside only through `ports/`.
-- **Model and Frigate output is untrusted.** Validate before storing; every LLM call has a
-  timeout, retries and a daily budget.
 
 ## Stages
 
@@ -54,21 +49,11 @@ without consent; Kubernetes; training before prompts are shown not to be enough.
 
 | Stage | Done | Result |
 |---|---|---|
-| 0 | Valkey 9.1 replaces `redis:7.4` | no code change |
+| 0 | Valkey replaces `redis:7.4` | no code change |
 | A | Frigate, fake camera, Ollama; order-independent merge (24 and 120 orders tested); catch-up; per-site ACL | real Frigate alert end to end |
 | A+ | `ollama` provider (sends `think: false`); split `num_ctx` | summaries ~60 s instead of timing out |
 | B–D | camera rules, sign-in, review queue, metrics, label export, 40-clip eval | rules pushed to a real Frigate and re-pushed after drift |
-| C+ | `qwen3-vl:4b-instruct` | 29/29 summarised, but recall 0: the model scores theft as normal |
-| C++ | rule check (indicator picked by JSON enum) | dev: 0/20 → 7/20, no false alarms |
-| C+++ | `lightning_threshold: 1.0` on the eval camera | cuts in the eval video had stopped detection |
-| C4 | test2 with the fix and the Neural Engine detector | 3/20, 0 false alarms |
-| C5–C6 | 6, 8, 10 frames at temperature 0 | 10 frames beat 6 (8/20 vs 2/20) |
-| C7 | 10 frames through Frigate on test3 | 3/20, 40/40 summarised |
-| C8–C9 | 8B model, 8 frames | **13/30 thefts, 1/30 false alarms**, ~65 s per summary |
-| C10 | tighter "looking around" rule | no gain (eval run 14) |
-| C11 | tracking bags in Frigate | not adopted (run 15) |
-| C12 | "needs a look" choice in the rule check | never picked usefully (run 16) |
-| C13 | 6 frames, a before/after question, zones | 6 frames 22% faster but fewer catches; zones cut alerts (run 17) |
+| C+ – C13 | eval runs 2–17: model, rule check, detection fix, frames, rules, bags, zones | see [03-eval.md](03-eval.md); current setup from run 13 |
 | D+ – D+++ | console redesign; clips in the page; alert detail layout | checked at 1600, 1280 and 375 px wide |
 | R1–R2 | one alert definition (generated level, `alert_list` view); every write through `alert_writer` | |
 | P1 | data retention (90 / 365 days) | |
