@@ -23,7 +23,7 @@ class Telemetry(BaseModel):
     state: DeviceState
 
     @model_validator(mode="after")
-    def _plausible(self) -> "Telemetry":
+    def _plausible(self) -> Telemetry:
         # OFFLINE is the broker's word for a device (its Last Will), never the device's own.
         if self.state == DeviceState.OFFLINE:
             raise ValueError("a device can't report itself OFFLINE")

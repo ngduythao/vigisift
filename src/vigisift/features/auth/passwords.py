@@ -29,7 +29,7 @@ def hash_password(password: str) -> str:
 def _verify(password_hash: str | None, password: str) -> bool:
     try:
         return _HASHER.verify(password_hash or _DUMMY, password) and password_hash is not None
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
+    except VerifyMismatchError, VerificationError, InvalidHashError:
         return False
 
 

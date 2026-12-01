@@ -114,17 +114,17 @@ class STrack:
         self.frame_id = frame_id
         self.start_frame = frame_id
 
-    def re_activate(self, new_track: "STrack", frame_id: int) -> None:
+    def re_activate(self, new_track: STrack, frame_id: int) -> None:
         self._update_state(new_track)
         self.tracklet_len = 0
         self.frame_id = frame_id
 
-    def update(self, new_track: "STrack", frame_id: int) -> None:
+    def update(self, new_track: STrack, frame_id: int) -> None:
         self.frame_id = frame_id
         self.tracklet_len += 1
         self._update_state(new_track)
 
-    def _update_state(self, new_track: "STrack") -> None:
+    def _update_state(self, new_track: STrack) -> None:
         assert self.kalman_filter and self.mean is not None and self.covariance is not None
         self.mean, self.covariance = self.kalman_filter.update(
             self.mean, self.covariance, self.tlwh_to_xyah(new_track.tlwh)

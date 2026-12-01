@@ -85,9 +85,9 @@ def client_key(client_ip: str) -> str:
         address = ipaddress.ip_address(client_ip)
     except ValueError:
         return client_ip
-    if address.version == 6 and address.ipv4_mapped is not None:
-        # An IPv4 client seen through a dual-stack socket (::ffff:a.b.c.d): count the IPv4.
-        return str(address.ipv4_mapped)
-    if address.version == 6:
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            # An IPv4 client seen through a dual-stack socket (::ffff:a.b.c.d): count the IPv4.
+            return str(address.ipv4_mapped)
         return str(ipaddress.ip_network(f"{address}/64", strict=False))
     return str(address)
