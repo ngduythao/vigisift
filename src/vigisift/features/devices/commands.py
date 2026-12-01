@@ -71,7 +71,7 @@ _BY_ID = text(f"SELECT {_COLUMNS} FROM commands WHERE id = :id")
 class CommandService:
     """A command's lifecycle: send it (QoS 1), settle on ack, expire on silence."""
 
-    def __init__(self, session: AsyncSession, mqtt: MqttClient, timeout_sec: int = 30) -> None:
+    def __init__(self, session: AsyncSession, mqtt: MqttClient, *, timeout_sec: int) -> None:
         self._session = session
         self._mqtt = mqtt
         self._timeout_sec = timeout_sec

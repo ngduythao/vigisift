@@ -30,14 +30,18 @@ async def send_command(
     session: SessionDep,
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1)],
 ) -> CommandResponse:
-    service = CommandService(session, runtime.mqtt, runtime.settings.command_timeout_sec)
+    service = CommandService(
+        session, runtime.mqtt, timeout_sec=runtime.settings.command_timeout_sec
+    )
     return await submit_command(service, device_id, payload.action, idempotency_key)
 
 
 @router.get("/commands/{command_id}", response_model=CommandResponse)
 async def get_command(command_id: str, runtime: RuntimeDep, session: SessionDep) -> CommandResponse:
     try:
-        command = await CommandService(session, runtime.mqtt).get(command_id)
+        command = await CommandService(
+            session, runtime.mqtt, timeout_sec=runtime.settings.command_timeout_sec
+        ).get(command_id)
     except CommandNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="command_not_found") from error
     return CommandResponse.model_validate(command)

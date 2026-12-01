@@ -20,7 +20,8 @@ dependencies = [
     "av>=19",
     "numpy>=2.5",
     "lap>=0.5.14",
-    # Imported directly, not only through fastapi and anthropic.
+    # Imported directly, not only through fastapi, pydantic-settings and anthropic.
+    "pydantic>=2",
     "anyio>=4",
     "httpx2>=2",
 ]

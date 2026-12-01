@@ -1,8 +1,9 @@
 """Small helpers more than one feature needs."""
 
-from typing import Any
+from typing import Any, cast
 
 from pydantic import ValidationError
+from sqlalchemy import CursorResult
 
 
 def error_fields(error: ValidationError) -> str:
@@ -11,5 +12,5 @@ def error_fields(error: ValidationError) -> str:
 
 
 def rows_affected(result: Any) -> int:
-    """`rowcount` of a DELETE or UPDATE (SQLAlchemy's `Result` type doesn't declare it)."""
-    return int(result.rowcount)
+    """`rowcount` of a DELETE or UPDATE: `session.execute` is typed as a plain `Result`."""
+    return cast(CursorResult[Any], result).rowcount
