@@ -174,7 +174,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MQTT_PASSWORD is the development password from deploy/mosquitto/passwd: set a "
                 "new one in that file and here before running beyond this machine (README, "
-                '"Running it for real")'
+                '"Production")'
             )
         return self
 

@@ -5,7 +5,7 @@
 # Passwords: the defaults are public development values. For anything but a laptop set
 # POSTGRES_PASSWORD (before the first `up`: Postgres reads it only when it creates its data;
 # afterwards change it with ALTER ROLE) and VALKEY_PASSWORD, letters and digits only since
-# they go into URLs. README, "Running it for real".
+# they go into URLs. README, "Production".
 services:
   postgres:
     image: postgres:16.16-alpine
@@ -136,7 +136,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       RULE_CHECK_MODEL: ${RULE_CHECK_MODEL:-}
-      # JSON by site id (README, "Sites").
+      # JSON by site id (README, "Another site").
       FRIGATE_CREDENTIALS: ${FRIGATE_CREDENTIALS:-}
       FRIGATE_CA_FILE: ${FRIGATE_CA_FILE:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-}
