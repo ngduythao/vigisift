@@ -42,5 +42,5 @@ async def event_stream(websocket: WebSocket, runtime: WsRuntimeDep) -> None:
                     checked = time.monotonic()
                 if message is not None:
                     await websocket.send_text(message)
-        except (WebSocketDisconnect, asyncio.CancelledError):
+        except WebSocketDisconnect, asyncio.CancelledError:
             return

@@ -39,7 +39,7 @@ class RedisSessions:
             return SessionInfo(
                 int(data["operator_id"]), int(data["epoch"]), float(data["issued_at"])
             )
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             # An old-format or damaged session: treat as missing, the user signs in again.
             return None
 

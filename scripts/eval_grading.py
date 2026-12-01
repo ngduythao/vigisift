@@ -176,7 +176,7 @@ async def main(args: argparse.Namespace) -> None:
             try:
                 answer = json.loads(reply.get("response") or "")
                 level: int | None = int(answer["potential_threat_level"])
-            except (ValueError, KeyError, TypeError):
+            except ValueError, KeyError, TypeError:
                 answer, level = {}, None
             description = review_report(
                 answer.get("title"),
@@ -377,7 +377,7 @@ def table_check(args: argparse.Namespace) -> None:
                 reply = json.load(response)
             try:
                 gone = str(json.loads(reply.get("response") or "")["product_gone"])
-            except (ValueError, KeyError, TypeError):
+            except ValueError, KeyError, TypeError:
                 gone = "no answer"
             before = saved[clip.name]
             flagged = max(before["level"] or 0, before.get("rule_level") or 0) >= 1

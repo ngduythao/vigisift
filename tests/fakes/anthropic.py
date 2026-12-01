@@ -62,7 +62,7 @@ class _Stream:
         self._message = message
         self._fail_with = fail_with
 
-    async def __aenter__(self) -> "_Stream":
+    async def __aenter__(self) -> _Stream:
         return self
 
     async def __aexit__(self, *_: object) -> None:
@@ -87,7 +87,7 @@ class _Stream:
 
 
 class _Messages:
-    def __init__(self, owner: "FakeAnthropicClient", beta: bool) -> None:
+    def __init__(self, owner: FakeAnthropicClient, beta: bool) -> None:
         self._owner = owner
         self._beta = beta
 

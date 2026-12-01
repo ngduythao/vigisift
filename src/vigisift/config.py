@@ -169,7 +169,7 @@ class Settings(BaseSettings):
         return values
 
     @model_validator(mode="after")
-    def _no_dev_mqtt_password_in_a_real_deployment(self) -> "Settings":
+    def _no_dev_mqtt_password_in_a_real_deployment(self) -> Settings:
         if self.mqtt_password == DEV_MQTT_PASSWORD and self.looks_deployed():
             raise ValueError(
                 "MQTT_PASSWORD is the development password from deploy/mosquitto/passwd: set a "
@@ -187,7 +187,7 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
-    def _reviewed_kept_at_least_as_long(self) -> "Settings":
+    def _reviewed_kept_at_least_as_long(self) -> Settings:
         if self.reviewed_retention_days < self.retention_days:
             raise ValueError("REVIEWED_RETENTION_DAYS must be at least RETENTION_DAYS")
         return self
