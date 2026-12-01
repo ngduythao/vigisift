@@ -140,7 +140,7 @@ def boxes(args: argparse.Namespace) -> None:
         found = boxer.boxes_sync(clip.read_bytes())
         target = clip.with_suffix(".boxes.json")
         target.write_text(json.dumps(to_json(found), separators=(",", ":")))
-        tracks = {b.track for frame in found.frames for b in frame.boxes}
+        tracks = {(b.label, b.track) for frame in found.frames for b in frame.boxes}
         print(f"{clip.stem}: {len(found.frames)} frames, {len(tracks)} objects")
     print(f"boxes for {len(clips)} clips → {(DATA / 'clips').relative_to(ROOT)}")
 
