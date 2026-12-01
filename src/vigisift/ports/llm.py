@@ -25,8 +25,7 @@ class ToolCall:
 @dataclass(frozen=True)
 class ToolResult:
     call: ToolCall
-    # Text, or a list of blocks like {"type": "image" | "text", ...}.
-    content: str | list[dict[str, Any]]
+    content: str
     is_error: bool = False
 
 

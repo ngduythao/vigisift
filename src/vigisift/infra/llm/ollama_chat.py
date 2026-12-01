@@ -41,22 +41,14 @@ def _render(system: str, transcript: list[Entry]) -> list[dict[str, Any]]:
                 }
             )
         else:
-            images: list[str] = []
             for result in entry:
-                if isinstance(result.content, str):
-                    text = result.content
-                else:
-                    text = " ".join(b["text"] for b in result.content if b["type"] == "text")
-                    images += [b["source"]["data"] for b in result.content if b["type"] == "image"]
                 prefix = "ERROR: " if result.is_error else ""
                 messages.append(
-                    {"role": "tool", "tool_name": result.call.name, "content": prefix + text}
-                )
-            # A "tool" role message carries only text; images returned by a tool go
-            # in a user message right after, so vision models can see them.
-            if images:
-                messages.append(
-                    {"role": "user", "content": "Image returned by the tool.", "images": images}
+                    {
+                        "role": "tool",
+                        "tool_name": result.call.name,
+                        "content": prefix + result.content,
+                    }
                 )
     return messages
 
@@ -74,13 +66,11 @@ class OllamaChatModel:
         self,
         model: str = DEFAULT_VLM_MODEL,
         host: str = "http://127.0.0.1:11434",
-        think: bool = False,
         timeout_sec: float = 120,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.name = model
         self._host = host.rstrip("/")
-        self._think = think
         self._timeout = timeout_sec
         self._transport = transport
 
@@ -93,7 +83,7 @@ class OllamaChatModel:
             "tools": _tools(tools),
             "stream": True,
             # Long thinking makes chat answers several times slower on a personal machine.
-            "think": self._think,
+            "think": False,
         }
         text: list[str] = []
         thinking: list[str] = []

@@ -10,11 +10,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from vigisift.domain.alert import AlertSummary, AlertUpdate, Severity, ThreatLevel
+from vigisift.domain.alert import CAMERA_NAME, AlertSummary, AlertUpdate, Severity, ThreatLevel
+from vigisift.features.shared import error_fields
 
-# Frigate allows only letters, digits, `_` and `-` in camera and zone names. Review ids
+# Camera and zone names as Frigate allows them (CAMERA_NAME). Review ids
 # look like "1718987129.308396-fqk5ka".
-_Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+_Name = Annotated[str, StringConstraints(pattern=CAMERA_NAME)]
 _ReviewId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}$")]
 # Length limits so a model's rambling answer can't bloat the DB.
 _Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
@@ -108,8 +109,7 @@ def parse_review_message(site_id: str, raw: str | bytes) -> AlertUpdate:
         message = _ReviewMessage.model_validate_json(raw)
     except ValidationError as error:
         # Keep input out of logs: the payload can be long, and has model-generated text.
-        fields = sorted({".".join(map(str, e["loc"])) for e in error.errors()})
-        raise InvalidReviewError(f"bad payload at {', '.join(fields)}") from error
+        raise InvalidReviewError(f"bad payload at {error_fields(error)}") from error
     return to_update(site_id, message.after)
 
 
@@ -118,6 +118,5 @@ def parse_review_segment(site_id: str, raw: Any) -> AlertUpdate:
     try:
         segment = ReviewSegment.model_validate(raw)
     except ValidationError as error:
-        fields = sorted({".".join(map(str, e["loc"])) for e in error.errors()})
-        raise InvalidReviewError(f"bad review at {', '.join(fields)}") from error
+        raise InvalidReviewError(f"bad review at {error_fields(error)}") from error
     return to_update(site_id, segment)

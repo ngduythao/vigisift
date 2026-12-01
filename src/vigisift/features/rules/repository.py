@@ -52,7 +52,7 @@ async def rerender(session: AsyncSession, site_id: str) -> list[str]:
 
     A prompt is the rules plus the system's fixed part (Level frame, GUIDANCE). When the
     fixed part changes the old rules must follow: changing the prompt and sha is enough for
-    reconcile to push the new version to Frigate, as when an admin saves.
+    rule sync to push the new version to Frigate, as when an admin saves.
     """
     rows = await session.execute(
         text(
@@ -135,7 +135,7 @@ async def pending_cameras(session: AsyncSession, site_id: str) -> list[str]:
 async def lock_pending(session: AsyncSession, site_id: str, camera: str) -> dict[str, Any] | None:
     """Lock a camera's rule row until the transaction ends, if it's still waiting to push.
 
-    Two simultaneous pushers (the save route and the reconcile loop, maybe on two
+    Two simultaneous pushers (the save route and the rule-sync loop, maybe on two
     instances) must queue here; the later one reads again and sees the latest version,
     so it never pushes an old version over Frigate.
     """

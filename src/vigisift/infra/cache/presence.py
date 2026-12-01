@@ -8,7 +8,7 @@ _KEY = "presence"
 class RedisPresence:
     """Sorted set: the member is the device id, the score is when it was last seen.
 
-    One key for the whole home instead of one TTL key per device: asking "who is
+    One key for all devices instead of one TTL key per device: asking "who is
     online" is one O(log N + M) ZRANGEBYSCORE, not a SCAN of the keyspace.
     """
 

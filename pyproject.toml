@@ -20,6 +20,10 @@ dependencies = [
     "av>=19",
     "numpy>=2.5",
     "lap>=0.5.14",
+    # Imported directly, not only through fastapi, pydantic-settings and anthropic.
+    "pydantic>=2",
+    "anyio>=4",
+    "httpx2>=2",
 ]
 
 [dependency-groups]
@@ -27,7 +31,6 @@ dev = [
     "mypy>=1.14",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
-    "httpx>=0.28",
     "ruff>=0.9",
     "psycopg[binary]>=3.2",
 ]

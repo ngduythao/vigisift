@@ -138,7 +138,7 @@ async def test_a_command_is_committed_before_the_device_can_ack_it(
     async def device_acks_at_once(payload: str) -> None:
         command_id = json.loads(payload)["command_id"]
         async with runtime.session() as other:
-            resolved = await CommandService(other, mqtt).resolve(
+            resolved = await CommandService(other, mqtt, timeout_sec=30).resolve(
                 "lamp-1", Ack(command_id=command_id, ok=True)
             )
         acks.append(None if resolved is None else resolved.status)
@@ -146,7 +146,9 @@ async def test_a_command_is_committed_before_the_device_can_ack_it(
     sent: list[str] = []
     mqtt.on_publish = lambda _topic, payload: sent.append(payload)
     async with runtime.session() as session:
-        await CommandService(session, mqtt).send("lamp-1", DeviceState.ON, "k-fast-ack")
+        await CommandService(session, mqtt, timeout_sec=30).send(
+            "lamp-1", DeviceState.ON, "k-fast-ack"
+        )
         # Still inside the request's transaction, as the route's would be.
         await device_acks_at_once(sent[0])
 

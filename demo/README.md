@@ -31,6 +31,7 @@ theft-detection numbers.
 # with a stack running and some summarised alerts
 VIGISIFT_USER=... VIGISIFT_PASSWORD=... uv run python scripts/demo_site.py capture
 uv run python scripts/demo_site.py drop <review_id>...   # optional
+uv run python scripts/demo_site.py boxes deploy/frigate/config/model_cache/yolov9-t-320.onnx
 uv run python scripts/demo_site.py build
 npx vercel deploy --prod samples/demo/site
 ```
