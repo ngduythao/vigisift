@@ -119,3 +119,30 @@ def test_iou_and_assignment_edge_cases() -> None:
         np.array([[0.1, 0.9], [0.9, 0.95]]), 0.5
     )
     assert (matches, unmatched_rows, unmatched_columns) == ([(0, 0)], [1], [1])
+
+
+def test_numbers_run_without_gaps_over_what_is_shown() -> None:
+    weak = _person(0.6, score=0.45)  # tracked first, never real enough to show
+    frames = [(s / 10, [weak] + ([_person(0.1)] if s >= 2 else [])) for s in range(20)]
+
+    seen = {b.track for frame in _clip(frames).frames for b in frame.boxes}
+
+    assert seen == {1}
+
+
+def test_a_flickering_box_counts_its_missing_frames_as_zero() -> None:
+    """Unsure at first (0.55), then seen one frame in three at 0.9: with misses as 0, as Frigate
+    counts them, the median of 10 never reaches 0.6; skipping misses it would reach 0.9."""
+    frames = [(s / 10, [_person(0.1, 0.55)]) for s in range(3)]
+    frames += [(s / 10, [_person(0.1)] if s % 3 == 0 else []) for s in range(3, 30)]
+
+    assert set().union(*_ids(frames)) == set()
+
+
+def test_ids_do_not_depend_on_the_process() -> None:
+    """Two people first seen in the same frame are numbered in detection order."""
+    frames = [(s / 10, [_person(0.1), _person(0.6)]) for s in range(5)]
+
+    first = sorted(_clip(frames).frames[-1].boxes, key=lambda b: b.box[0])
+
+    assert [b.track for b in first] == [1, 2]

@@ -11,6 +11,9 @@ from vigisift.infra.vision.bytetrack import BYTETracker
 # A lost object is kept this long to be re-found (ByteTrack's default is 1 s; walking behind
 # someone in a shop aisle takes longer).
 TRACK_BUFFER_SEC = 3.0
+# Frigate's defaults: detections under `min_score` don't count; `threshold` for a label not set.
+MIN_SCORE = 0.5
+FRIGATE_THRESHOLD = 0.7
 
 
 def track_clip(
@@ -49,17 +52,19 @@ def track_clip(
                     shown.append(TrackedBox(track.track_id, label, track.score, box))
         tracked.append((t, shown))
 
-    # Each track's score per frame from its first sighting, 0 where unseen (as Frigate counts).
+    # Each track's score per frame from its first sighting. As in Frigate, unseen frames and
+    # detections under its `min_score` count as 0.
     history: dict[tuple[str, int], list[float]] = {}
     for _, boxes in tracked:
-        here = {(b.label, b.track): b.score for b in boxes}
-        for key in history.keys() | here.keys():
-            history.setdefault(key, []).append(here.get(key, 0.0))
+        here = {(b.label, b.track): b.score if b.score >= MIN_SCORE else 0.0 for b in boxes}
+        for key, past in history.items():
+            past.append(here.pop(key, 0.0))
+        history.update((key, [score]) for key, score in here.items())
     shown_keys = [
         key
         for key, scores in history.items()  # in order of first sighting
         if sum(1 for s in scores if s > 0) >= min_hits
-        and _is_true_positive(scores, true_positive.get(key[0], 1.0))
+        and _is_true_positive(scores, true_positive.get(key[0], FRIGATE_THRESHOLD), min_hits)
     ]
     # Numbered again over what is shown, so the numbers run 1, 2, 3 with no gaps.
     number: dict[tuple[str, int], int] = {}
@@ -83,7 +88,10 @@ def track_clip(
     )
 
 
-def _is_true_positive(scores: list[float], threshold: float) -> bool:
+def _is_true_positive(scores: list[float], threshold: float, first: int) -> bool:
     """Frigate's rule (frigate/track/tracked_object.py): an object is real once the median of
-    its last 10 scores reaches the label's threshold. Offline, the whole track is then shown."""
-    return any(median(scores[max(0, i - 9) : i + 1]) >= threshold for i in range(len(scores)))
+    its last 10 scores reaches the label's threshold. Frigate judges only initialised objects,
+    so the first window already holds `first` scores. Offline, the whole track is then shown."""
+    return any(
+        median(scores[max(0, i - 9) : i + 1]) >= threshold for i in range(first - 1, len(scores))
+    )

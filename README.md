@@ -134,7 +134,7 @@ thread; with 4 already waiting, or over `BOX_MAX_CLIP_MB` (100), a clip plays wi
 only its first 10 minutes get them. The boxes come from the same model as Frigate's detector on a Mac, but from a second
 pass, so they can differ a little from what Frigate saw live. IDs follow each object with ByteTrack plus OC-SORT's
 re-finding step, so a person keeps their number while someone walks past them. As in Frigate,
-an object is drawn only once the median of its last 10 scores reaches its threshold (people
+an object is drawn only if the median of 10 consecutive scores reaches its threshold (people
 0.6, bags 0.7); numbers run per label. ONNX Runtime and the video decoder
 add about 315 MB to the api image; ONNX Runtime's usage telemetry is switched off.
 
