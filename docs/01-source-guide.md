@@ -1,337 +1,86 @@
 # How to read this source
 
-A guided tour of the code and the reasoning behind it. It takes about an afternoon.
-
-VigiSift has two halves:
-
-- **Devices**: devices fire telemetry over
-  MQTT, the server receives, stores and pushes it in realtime to the browser; users send commands
-  down to devices.
-- **Camera alerts for operators watching many sites**: each site runs its own
-  [Frigate](https://github.com/blakeblackshear/frigate) handling cameras, person
-  detection, recording and VLM scene summaries; VigiSift gathers every site's alerts
-  in one place. Why not write the camera part ourselves: see `02-open-source.md`.
-
-**About 6,500 lines of Python and 5,000 of tests.** Deliberately small so you can read it all.
-Dependencies only point inward: `domain` ← `ports` ← `features`, while `infra` implements
-`ports`; `tests/test_architecture.py` blocks wrong-way imports.
-
----
+A tour of the code and the reasons behind it: about an afternoon. Two halves: **camera alerts**
+gathered from each site's Frigate, and a small **device** backend over MQTT. Dependencies point
+inward (`domain` ← `ports` ← `features`; `infra` implements `ports`), enforced by
+`tests/test_architecture.py`.
 
 ## Reading order
 
-| # | File | Read to understand |
+| # | File | What it shows |
 |---|---|---|
-| 1 | `domain/device.py` | State machine: the table of valid transitions in one place |
-| 2 | `infra/db/schema.sql` | The tables, **which constraint protects what**, and the `alert_list` view every screen reads |
-| 3 | `ports/` | What features need from outside (MQTT, cache, LLM, Frigate), only Protocols |
-| 4 | `features/telemetry/ingest.py` | The way up: MQTT → validate → store |
-| 5 | `features/telemetry/hub.py` | Realtime push, and why each connection has its own queue |
-| 6 | `features/devices/commands.py` | The way down: commands + idempotency + state machine + ack |
-| 7 | `features/alerts/payload.py` | Results from another system (and from a VLM) are untrusted data |
-| 8 | `features/alerts/repository.py`, `service.py` | **Merging independent of order**: out-of-order, duplicate messages still give one result. The only module that reads or writes `camera_alerts`; every write goes through `alert_writer`, which publishes the change after commit |
-| 9 | `features/alerts/reconcile.py`, `infra/frigate/client.py` | When MQTT misses, ask the API again to recover |
-| 10 | `deploy/mosquitto/acl` | One identity per site, unable to impersonate another |
-| 11 | `features/auth/service.py`, `guard.py` | Sign-in: stopping password guessing properly, revocable sessions |
-| 12 | `features/review/repository.py` | Operator verdicts, AI against people, label export |
-| 13 | `domain/rules.py`, `features/rules/apply.py`, `sync.py` | Per-camera rules, pushing to Frigate, detecting drift |
-| 14 | `domain/evaluation.py`, `scripts/eval_alerts.py` | Measuring the whole system on labelled video |
-| 15 | `domain/boxes.py`, `infra/vision/yolo.py`, `infra/vision/tracking.py`, `infra/vision/bytetrack.py`, `features/alerts/boxes.py` | Boxes over a clip: YOLOv9-t again on 10 frames a second (Frigate keeps no box per frame), IDs from ByteTrack (adapted, with OC-SORT's re-finding), worked out once per clip and cached; the page slides each box between analysed frames |
-| 16 | `bootstrap.py`, `app.py`, `background.py` | Wiring real adapters to ports; each feature's `jobs.py` lists its periodic jobs; `infra/mqtt/client.py` has MQTT's thread trap |
+| 1 | `domain/device.py` | the state machine: valid transitions in one table |
+| 2 | `infra/db/schema.sql` | which constraint protects what; `alert_list`, the view every screen reads |
+| 3 | `ports/` | what features need from outside, as Protocols |
+| 4 | `features/telemetry/ingest.py`, `hub.py` | MQTT → validate → store → push; one queue per WebSocket |
+| 5 | `features/devices/commands.py` | commands: idempotency, state machine, ack, expiry |
+| 6 | `features/alerts/payload.py` | Frigate's and the VLM's output treated as untrusted |
+| 7 | `features/alerts/repository.py`, `service.py` | order-independent merge; every write goes through `alert_writer` |
+| 8 | `features/alerts/reconcile.py`, `infra/frigate/client.py` | catch-up through the Frigate API |
+| 9 | `deploy/mosquitto/acl` | one MQTT identity per site |
+| 10 | `features/auth/service.py`, `guard.py` | sign-in throttling, revocable sessions |
+| 11 | `features/review/repository.py` | verdicts, AI-vs-operator metrics, label export |
+| 12 | `domain/rules.py`, `features/rules/` | per-camera rules, pushing to Frigate, drift, the rule check |
+| 13 | `domain/evaluation.py`, `scripts/eval_alerts.py` | measuring the whole system on labelled video |
+| 14 | `infra/vision/`, `features/alerts/boxes.py` | boxes over clips: YOLOv9-t, ByteTrack, Frigate's true-positive rule |
+| 15 | `bootstrap.py`, `app.py`, `background.py`, `infra/mqtt/client.py` | wiring, periodic jobs, MQTT's thread |
 
----
+## Lessons in the code
 
-## The best lesson: two layers covering each other
+**Two layers, each covering the other.** Duplicate commands are stopped by a lookup on
+`idempotency_key` and by its `UNIQUE` constraint. Removing either one keeps the tests green;
+removing both turns them red. A good test pins a guarantee, not a line.
 
-Preventing duplicate commands here has **two layers**:
+**Validate what other systems send.** `payload.py` checks names, levels and lengths, ignores
+unknown fields, and logs only the names of bad fields, never the text. Frigate widens review times
+before sending a summary, so those times are flagged approximate.
 
-1. Application: `SELECT ... WHERE idempotency_key = ?` then return the old record (a 409 if the
-   key was used for another device or action)
-2. Database: `idempotency_key TEXT NOT NULL UNIQUE`
+**Merge, don't order.** Reports arrive out of order or twice, so every merge is commutative and
+idempotent: severity only rises, labels union, exact times beat approximate ones (the end has its
+own flag), a summary travels whole. A test runs all 24 orders. A new review arriving three times at
+once is inserted with `ON CONFLICT DO NOTHING`, since `FOR UPDATE` can't lock a row that doesn't
+exist yet.
 
-Tried breaking them and recorded the results:
+**One definition of an alert.** The effective level (the higher of Frigate's and the rule check's)
+is a generated column, and the `alert_list` view is what every screen reads. Schema changes run
+under an advisory lock and only when the sha of `schema.sql` changes: a no-op `ALTER TABLE` still
+takes an exclusive lock.
 
-| Removed | Test red? | Why |
-|---|---|---|
-| Only the application layer | **no** | INSERT hits UNIQUE → `IntegrityError` → reads the old record |
-| Only the DB's `UNIQUE` | **no** | the application layer's `SELECT` catches it |
-| **Both** | **red** | nothing is left to stop it, the device gets two commands |
+**No lock while the model thinks.** The rule check claims an alert with a lease, asks the model
+with no transaction open, and saves only if the summary is unchanged. A failing alert backs off
+(1 to 15 minutes, 8 tries).
 
-This is why a good test pins a **guarantee**, not a **line of code**. And it's why
-the question *"are two layers redundant?"* has an answer: no, each layer holds up
-the other when it fails.
+**MQTT is fast, the API is sure.** Every 5 minutes reconcile reads each Frigate back from the last
+mark minus 15 minutes, through the same merge. One lock per site across instances; one broken site
+doesn't block the others.
 
-Ask yourself: `telemetry` from an unknown device also has two layers. Which?
-(Hint: what `ingest.py` checks, and where `schema.sql` has `REFERENCES`.) Alerts from
-an unknown site too: Mosquitto's ACL, then `UnknownSiteError` in `repository.py`.
+**Stay up when a dependency misbehaves.** A bad MQTT message is dropped (paho used to die on it);
+each topic has its own bounded queue; commands are committed before they're published and carry
+`expires_at`; the Valkey listener reconnects and tells consoles to `resync`. `GET /healthz` answers
+503 while MQTT or Valkey is down.
 
----
+**One identity per site.** A site's Frigate may write only under `frigate/<site>/#`; VigiSift only
+reads. A real-broker test checks it.
 
-## Results from Frigate (and from the VLM) must be validated too
+**Sign-in.** The attempt counter is incremented atomically before the password is checked, per
+(IP, name) pair first, so one client can't lock an operator out. Argon2 runs in a thread. Sessions
+carry a password epoch: resetting a password ends every session.
 
-Frigate is good software, but to VigiSift it's an **external system**, and the
-summary in its payload is text **generated by a VLM**. `payload.py` checks before
-storing: camera names and ids by regex, `severity` with only two values, suspicion level 0–2,
-confidence 0–1, length limits on text. Unknown fields are ignored (a new Frigate field
-doesn't break anything), but a field we use being wrong rejects the whole message.
+**Desired state, not "send once".** Rules are saved, then pushed; rule sync re-reads the running
+Frigate config every 5 minutes and pushes again on drift, like a Kubernetes controller.
 
-Two details worth noting:
-
-- **The log doesn't copy payload content**, only the names of bad fields
-  (`test_a_malformed_review_is_logged_and_dropped` pins this). Model-generated text
-  can be long, and can contain things that shouldn't be in logs.
-- **A trap read from Frigate's source, not in the docs:** before sending a
-  summary, Frigate widens `start_time`/`end_time` by up to 5 seconds at each end (to
-  show the model more context), and saves the widened values too. So a summary message
-  gives only **approximate** times; the `times_approximate` column records that.
-
----
-
-## Merging independent of order
-
-Frigate reports a review several times: `new` → `update` → `end` → `genai` (when the VLM
-finishes summarising). Through MQTT shared subscriptions (instances sharing messages)
-and the reconcile loop, reports can **arrive out of order or duplicated**. Rather than
-trying to keep order, every merge is written so that **order doesn't matter**:
-
-| Column | Merge rule |
-|---|---|
-| `severity` | once `alert`, stays `alert` |
-| `objects`, `zones` | union of the two sets |
-| `started_at` | exact beats approximate; of the same kind, the earliest |
-| `ended_at` | none < approximate < exact, its own flag `end_approximate`; of the same kind, the latest |
-| summary | travels whole, never mixing one's title with another's scene |
-
-`test_every_arrival_order_ends_in_the_same_alert` runs **all 24 orders** of the four
-messages and demands the same row. The end has its own flag because the exact `new` message
-carries no end: with one flag for both times, a lost `end` message left `ended_at` empty for
-good, since the summary's approximate end always lost to the exact row. Its 6 orders without
-the `end` message have a test too. Tried breaking it: changing the "exact beats approximate" rule
-turns this test **red** right away.
-
-The test also caught a real fault while being written: three duplicates of **a new review** arriving
-together made an operator see it three times. `SELECT ... FOR UPDATE` can't lock a row that
-**doesn't exist yet**, so all three saw "not there" and all counted as new. Fixed with
-`INSERT ... ON CONFLICT DO NOTHING RETURNING`: exactly one transaction wins the first
-insert, and the rest wait at the unique index and then take the merge path.
-
-In short: guaranteeing message order is costly and fragile at scale, so merges are commutative
-and idempotent, and a test runs all 24 permutations.
-
----
-
-## One definition of an alert
-
-An alert has two suspicion levels: Frigate's, and the one VigiSift's rule re-check gives. The
-"effective level" operators see is the higher of the two. It was once written out in six places
-(five queries and a fallback in the page), and an index meant for suspicious alerts still filtered
-on Frigate's level alone, so no query used it.
-
-Now Postgres computes it once, as a stored generated column (`camera_alerts.level`), and one view,
-`alert_list`, defines the alert as operators see it: the alert, its site's address and the latest
-verdict. The queue, history, metrics, label export and live events all read that view, and only
-`features/alerts/repository.py` touches the table.
-
-The test written for this change found an older bug: several instances starting together on an
-empty database failed with a duplicate key, because `CREATE TABLE IF NOT EXISTS` isn't safe to
-run concurrently. `apply_schema` now takes an advisory lock first. Without it, the test failed 3
-runs out of 3.
-
-A full audit found the other half: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an exclusive
-lock before it finds the column, freezing every query behind a long transaction. `schema_state`
-keeps the sha of `schema.sql`, so an unchanged schema runs nothing, and a changed one gives up on a
-lock after 5 seconds. Stop the previous version's instances before starting a new one.
-
-## The re-check holds no lock while the model thinks
-
-An alert is claimed in a short transaction (a lease in `rule_next_try_at`, `SKIP LOCKED`), the model
-is asked with no transaction open, and the result is saved only if `summary_changed_at` is still the
-one the model saw. A failure on one alert puts it off (1, 2, 4, 8, then 15 minutes, 8 tries); a
-model server that is down gives the claim back without using a try.
-
----
-
-## When MQTT misses, ask again
-
-MQTT is the fast path, not the sure path: a VigiSift restart, a broker drop,
-or a flaky link between site and center all lose messages. Every 5 minutes `reconcile.py`
-asks each site's Frigate API for reviews since the previous mark **minus a 15-minute
-overlap**, then passes them through **the same merge function above**: re-reading what's there
-changes nothing, so a wide overlap does no harm.
-
-- Several instances: a Valkey lock per site, so only one instance reconciles each cycle.
-- One broken site doesn't block others, and keeps its old mark to re-read next cycle.
-- Sign in to Frigate once and keep the token; on a 401 sign in again **exactly once**
-  (Frigate limits sign-in rate). Errors never carry the password.
-
----
-
-## Staying up when MQTT or Valkey misbehaves
-
-- **A bad MQTT message** (not UTF-8, over 64 KB) is dropped: paho re-raises callback errors, which
-  used to end its thread for good. Each topic has its own bounded queue on the event loop, so a
-  telemetry flood can't delay acks.
-- **Commands are committed before they're published**, so a fast ack finds its row; with the
-  broker down they're refused, and `expires_at` stops a late delivery (devices need NTP).
-- **The Valkey listener reconnects** and sends consoles a `resync`. `GET /healthz` answers 503
-  while either connection is down.
-
----
-
-## One identity per site
-
-Each site's Frigate signs in to Mosquitto with its own user and may write only under
-`frigate/<site>/#`; VigiSift may only **read** `frigate/+/reviews`. So the site in a
-topic is the real site: even a compromised site can't fake another site's
-alerts. `test_a_site_cannot_speak_for_another_site` runs on a real broker;
-loosening the ACL to `frigate/#` was tried and the test went **red**.
-
----
-
-## Sign-in: the fault an independent review caught
-
-The first version checked "how many failures" then the password, then recorded the failure. Three steps,
-two `await`s between: 100 concurrent requests all read "0 failures" and all got to
-try. Another review agent wrote a script proving it: 100 real attempts, 0 blocked.
-On top of that argon2 (deliberately ~25 ms of CPU) ran directly on the event loop, so 100
-sign-ins stalled every request and WebSocket for about 2.4 seconds.
-
-Fix: **increment the counter BEFORE checking the password**, with one atomic command (INCR in
-a Valkey transaction); over the ceiling is refused, and a success gives the attempt back. Argon2 runs
-in a thread, at most 4 at once. `test_a_burst_of_parallel_guesses_gets_no_more_tries_than_the_limit`
-fires 50 parallel requests and demands exactly 5 password checks.
-
-Two more details worth noting:
-
-- **Count per (IP, username) pair**, plus separate ceilings for names and IPs, taken narrowest
-  first: an attempt refused by the pair never counts toward the name, so one client can't lock
-  an operator out. IPv6 counts by /64. A client that signed in before skips the name's ceiling.
-- **Sessions carry a "password generation" (epoch).** Resetting a password bumps the epoch, so a stolen
-  cookie dies at once, with no waiting to expire. This is where server-side sessions beat JWTs.
-
----
-
-## Camera rules: desired state, not "send once"
-
-When an admin edits rules (a bakery warehouse differs from a watch store), VigiSift saves first, pushes to
-Frigate after, and **doesn't trust that a push finishes the job**:
-
-- Frigate off at save time: the rules wait (`applied_sha` differs from `sha`), and the rule sync
-  (`features/rules/sync.py`, every 5 minutes, apart from alert reconcile) pushes again.
-- Someone restores an old Frigate `config.yml`: each sync pass re-reads the RUNNING config,
-  and on drift pushes again. Really run: restored the file, restarted Frigate,
-  VigiSift logged "drifted from Frigate, pushing again" and Frigate returned to the right rules.
-- An admin edits again while the old version is being pushed: mark "applied" only if `sha` is
-  still the version just pushed.
-
-The same idea as a Kubernetes controller: compare desired state with actual state,
-repeating until they match.
-
----
+**Tier the cost.** A VLM call per frame would cost millions a month at scale. Frigate tiers it:
+motion, then detection, then one VLM summary per alert, run locally.
 
 ## Try it
 
 ```bash
-make up            # postgres + mosquitto + valkey
-make check         # lint + typecheck + test
-make run           # API at http://127.0.0.1:8000
-```
-
-For devices, open three windows:
-
-```bash
-uv run python scripts/simulate_device.py lamp-1     # fake device
-# Sign in once into a cookie jar (the password is read, not typed into shell history).
+make up && make seed && make run     # seed prints the admin password; http://127.0.0.1:8000
+uv run python scripts/simulate_device.py lamp-1
 read -rsp 'Password: ' pw && printf '{"username":"<you>","password":"%s"}' "$pw" |
   curl -c jar -H 'Content-Type: application/json' -d @- http://127.0.0.1:8000/auth/login
-curl -b jar http://127.0.0.1:8000/devices           # view states
 curl -b jar -X POST http://127.0.0.1:8000/devices/lamp-1/commands \
-  -H 'Idempotency-Key: try-1' -H 'Content-Type: application/json' \
-  -d '{"action":"ON"}'                              # send a command
+  -H 'Idempotency-Key: try-1' -H 'Content-Type: application/json' -d '{"action":"ON"}'
 ```
 
-Send the same command again with the **same** `Idempotency-Key` → returns `duplicate: true`,
-and the device does **not** get the command twice.
-
-For cameras, the whole stack in Docker (Frigate image ~1.5 GB, model ~6.2 GB):
-
-```bash
-scripts/fetch_samples.sh          # sample store video, sha256 checked
-ollama serve & ollama pull qwen3-vl:8b-instruct
-make demo                         # http://127.0.0.1:8000, Frigate at http://127.0.0.1:8971
-docker compose logs frigate | grep -i password   # Frigate's first admin password
-curl -b jar http://127.0.0.1:8000/alerts         # after signing in as above
-```
-
----
-
-## Why not call the VLM for every frame
-
-An order-of-magnitude estimate: 100,000 cameras × 100 events/day × ~2,000 tokens per image,
-at 5 USD/1M input tokens:
-
-```
-10,000,000 calls/day
-20 billion tokens/day
-~100,000 USD/day  ≈  3 million USD/month
-```
-
-So it must be tiered, and Frigate tiers exactly that way: motion detection (very cheap)
-→ only regions with motion run the object detection model → only **alerts** are
-sent to the VLM, **once when the review ends**, with up to 20 frames. Running
-the VLM on a machine at the site (Ollama) makes the token cost zero, leaving only electricity.
-
-In short: detection runs at the edge, and the VLM is called only when something must be put into
-words. Frigate is already tiered that way, so VigiSift can focus on what a multi-site monitoring
-center needs.
-
----
-
-## What's still missing
-
-- No single sign-on (SSO) yet: operators use their own VigiSift accounts.
-- TLS is ready but off by default in the dev build: `make certs` turns on Mosquitto's listener on
-  8883, VigiSift connects with `MQTT_TLS`, sites with Frigate's `mqtt.tls_ca_certs`, and the
-  `tls` compose profile puts Caddy in front of the console. Port 1883 stays open on localhost for
-  dev; a real centre closes it to the network.
-- No backpressure when telemetry overloads: a full queue drops messages for that
-  slow client only, with no way to tell the client it's being dropped.
-- AI summaries take about a minute per review on a laptop (Frigate cuts at 120 seconds), so one
-  VLM machine serves only about one summary a minute.
-- The eval uses staged clips, not real CCTV, and the "suspicious" rules are hand-written per camera.
-
----
-
-## Old numbers: local VLM measurements before moving to Frigate
-
-Measured on the old build (VigiSift calling a VLM on one image itself), kept as history because
-the lesson still holds for any small local model.
-
-Running `llava:7b` on the same image, 6 runs per configuration:
-
-| Configuration | Valid | Time |
-|---|---|---|
-| **Vietnamese** prompt, no retry | **2/6** | failed runs take **60–68 seconds** |
-| **English** prompt, no retry | **5/6** | 0.4 – 2.8 seconds |
-| English prompt **+ 3 retries** | **6/6** | 0.4 – 2.4 seconds |
-
-Three takeaways, all numbers rather than feelings:
-
-**1. Changing language fixes both accuracy and latency.** The 7B model writes Vietnamese
-very badly: its sentences are nonsense, and worse:
-when stuck it **rambles for 60+ seconds** and still produces no JSON. Making it answer in English
-raises the correct rate from 2/6 to 5/6 and drops the time under 3 seconds. This is the
-**cheapest** fix: no model change, no extra RAM. (The suspicious rules sent
-to Frigate are also in English for this reason.)
-
-**2. Retry is required for small models, not a precaution.** Even in English
-1/6 still has a wrong type (`should_alert` not a boolean). Adding up to 3 tries gives
-6/6. A ceiling on tries stops a hard image dragging on forever.
-
-**3. Validation is the only barrier when running locally.** Claude has
-`output_config.format`: the server ensures the schema. Ollama at the time only had
-`format: "json"`, with no schema constraint, so the application's validation layer was the only
-thing between the model and the database.
-
-In short: with a local model, the application's validation is the only layer, because no server
-enforces the schema for you.
+Send it again with the same key: `duplicate: true`, and the device gets it once.

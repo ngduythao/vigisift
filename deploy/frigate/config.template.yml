@@ -44,8 +44,8 @@ detectors:
   # Machines with Coral/Hailo/GPU change it here.
   cpu:
     type: cpu
-  # Mac: detect on the Neural Engine with YOLOv9 (README, "Person detector on
-  # a Mac"): sees people as well as CPU, total CPU down to ~43%. `make detector` runs the process outside Docker; replace the `cpu` block above
+  # Mac: detect on the Neural Engine with YOLOv9 (README, "Detector on
+  # Apple Silicon"): sees people as well as CPU, total CPU down to ~43%. `make detector` runs the process outside Docker; replace the `cpu` block above
   # with the block below, and uncomment the `model` block right after.
   # apple-silicon:
   #   type: zmq
