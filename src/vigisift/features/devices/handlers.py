@@ -40,9 +40,8 @@ async def on_ack(runtime: Runtime, topic: str, raw: str) -> None:
 
 async def expire_commands(runtime: Runtime) -> int:
     async with runtime.session() as session:
-        expired = await CommandService(session, runtime.mqtt).expire(
-            runtime.settings.command_timeout_sec
-        )
+        service = CommandService(session, runtime.mqtt, runtime.settings.command_timeout_sec)
+        expired = await service.expire()
     for command in expired:
         await runtime.events.publish(command.event())
     return len(expired)

@@ -6,6 +6,8 @@ from enum import IntEnum, StrEnum
 # A site id goes straight into MQTT topics, Mosquitto users and URLs, so only
 # lowercase letters, digits and hyphens. Same rule as the CHECK in schema.sql.
 SITE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Frigate allows only letters, digits, `_` and `-` in camera and zone names.
+CAMERA_NAME = r"^[A-Za-z0-9_-]{1,64}$"
 
 
 class Severity(StrEnum):

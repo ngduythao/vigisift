@@ -24,7 +24,7 @@ class Presence(Protocol):
 class Cooldown(Protocol):
     """Claim the right to do something at most once every `seconds`, across all instances.
 
-    For costly work, or work only one instance should do each cycle (reconcile).
+    For work only one instance should do each cycle (reconcile, rule sync, retention).
     """
 
     async def acquire(self, key: str, seconds: int) -> bool: ...

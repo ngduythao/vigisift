@@ -48,7 +48,7 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_devices",
-        "description": "List every device in the home: id, name, room, kind, last state "
+        "description": "List every device: id, name, room, kind, last state "
         "and online (still sending MQTT heartbeats). Call before you need a device's id.",
         "input_schema": _schema({}),
     },

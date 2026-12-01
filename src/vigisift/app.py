@@ -30,7 +30,7 @@ from vigisift.features.review.routes import router as review_router
 from vigisift.features.rules import jobs as rule_jobs
 from vigisift.features.rules.routes import router as rules_router
 from vigisift.features.telemetry.handlers import on_telemetry
-from vigisift.features.telemetry.hub import TelemetryHub
+from vigisift.features.telemetry.hub import EventHub
 from vigisift.features.telemetry.routes import router as telemetry_router
 from vigisift.infra.cache.events import RedisEventBus
 from vigisift.infra.db.database import apply_schema, create_engine
@@ -131,7 +131,7 @@ def create_app(
             await apply_schema(engine)
             redis = bootstrap.build_redis(resolved)
             stack.push_async_callback(redis.aclose)
-            hub = TelemetryHub()
+            hub = EventHub()
             events = RedisEventBus(redis, hub.publish, resolved.events_channel)
             listener = asyncio.create_task(events.run(), name="events")
             stack.push_async_callback(background.stop, [listener])

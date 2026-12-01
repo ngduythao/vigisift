@@ -1455,11 +1455,13 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "anyio" },
     { name = "argon2-cffi" },
     { name = "asyncpg" },
     { name = "av" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "lap" },
     { name = "mcp" },
     { name = "numpy" },
@@ -1473,7 +1475,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pytest" },
@@ -1484,11 +1485,13 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.40" },
+    { name = "anyio", specifier = ">=4" },
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "av", specifier = ">=19" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "httpx2", specifier = ">=2" },
     { name = "lap", specifier = ">=0.5.14" },
     { name = "mcp", specifier = ">=1.20" },
     { name = "numpy", specifier = ">=2.5" },
@@ -1502,7 +1505,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.28" },
     { name = "mypy", specifier = ">=1.14" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pytest", specifier = ">=8.3" },

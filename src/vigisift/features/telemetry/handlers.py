@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from vigisift.domain.events import EventType
 from vigisift.features import topics
+from vigisift.features.shared import error_fields
 from vigisift.features.telemetry.ingest import Stored, Telemetry, store_telemetry
 from vigisift.runtime import Runtime
 
@@ -17,8 +18,7 @@ async def on_telemetry(runtime: Runtime, topic: str, raw: str) -> None:
     except topics.InvalidTopicError:
         return
     except ValidationError as error:
-        fields = sorted({".".join(map(str, e["loc"])) or "payload" for e in error.errors()})
-        log.warning("dropped telemetry on %s: %s", topic, ", ".join(fields))
+        log.warning("dropped telemetry on %s: %s", topic, error_fields(error))
         return
 
     async with runtime.session() as session:

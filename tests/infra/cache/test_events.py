@@ -6,13 +6,13 @@ import pytest
 from redis.asyncio import Redis
 
 from tests.conftest import REDIS_URL
-from vigisift.features.telemetry.hub import TelemetryHub
+from vigisift.features.telemetry.hub import EventHub
 from vigisift.infra.cache import events as events_module
 from vigisift.infra.cache.events import RedisEventBus
 
 
 async def test_one_publish_reaches_every_instance(redis: Redis) -> None:
-    hubs = [TelemetryHub(), TelemetryHub()]
+    hubs = [EventHub(), EventHub()]
     buses = [RedisEventBus(redis, hub.publish, "vigisift:test-fanout") for hub in hubs]
     listeners = [asyncio.create_task(bus.run()) for bus in buses]
     for bus in buses:
@@ -34,7 +34,7 @@ async def test_the_listener_comes_back_after_losing_valkey_and_asks_for_a_resync
     # Named, so the test kills only this bus's connection, not other clients of the dev Valkey.
     name = f"test-bus-{uuid.uuid4().hex[:6]}"
     redis = Redis.from_url(REDIS_URL, decode_responses=True, client_name=name)
-    hub = TelemetryHub()
+    hub = EventHub()
     bus = RedisEventBus(redis, hub.publish, f"vigisift:{name}")
     listener = asyncio.create_task(bus.run())
     try:

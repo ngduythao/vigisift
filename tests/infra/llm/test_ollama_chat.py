@@ -99,25 +99,19 @@ async def test_a_cut_answer_is_max_tokens() -> None:
     assert turn.stop == "max_tokens"
 
 
-async def test_tool_results_and_images_are_rendered_for_ollama() -> None:
-    call = ToolCall("call_0", "get_snapshot", {"camera_id": "cam-1"})
+async def test_tool_results_are_rendered_for_ollama() -> None:
+    call = ToolCall("call_0", "list_devices", {})
     previous = ModelTurn("", [call], "tool_use")
-    image = {
-        "type": "image",
-        "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"},
-    }
-    results = [ToolResult(call, [image, {"type": "text", "text": "cam-1 image"}])]
+    results = [ToolResult(call, "[]"), ToolResult(call, "boom", is_error=True)]
     rec = RecordingTransport(_ndjson({"message": {"content": "ok"}}, {"done": True}))
 
-    await _collect(OllamaChatModel(transport=rec.transport()), ["xem cam", previous, results])
+    await _collect(OllamaChatModel(transport=rec.transport()), ["devices?", previous, results])
 
     messages = rec.bodies[0]["messages"]
-    assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool", "user"]
-    assert messages[2]["tool_calls"] == [
-        {"function": {"name": "get_snapshot", "arguments": {"camera_id": "cam-1"}}}
-    ]
-    assert messages[3] == {"role": "tool", "tool_name": "get_snapshot", "content": "cam-1 image"}
-    assert messages[4]["images"] == ["QUJD"], "images a tool returns must reach the vision model"
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool", "tool"]
+    assert messages[2]["tool_calls"] == [{"function": {"name": "list_devices", "arguments": {}}}]
+    assert messages[3] == {"role": "tool", "tool_name": "list_devices", "content": "[]"}
+    assert messages[4]["content"] == "ERROR: boom"
 
 
 async def test_a_dead_ollama_is_chat_unavailable() -> None:

@@ -130,13 +130,15 @@ async def test_long_gaps_are_read_page_by_page(
 async def test_one_broken_site_does_not_stop_the_others(runtime: Runtime) -> None:
     await _settled(runtime)
     async with runtime.session() as session:
-        await upsert_site(session, "kho", "Kho", "http://kho.test", "http://kho.test:5000")
-    frigate = FakeFrigateApi({"kho": [_ended("1.0-k", camera="gate")]})
+        await upsert_site(
+            session, "warehouse", "Warehouse", "http://warehouse.test", "http://warehouse.test:5000"
+        )
+    frigate = FakeFrigateApi({"warehouse": [_ended("1.0-k", camera="gate")]})
     frigate.failing.add("demo")
 
     results = await _reconciler(runtime, frigate).run_once()
 
-    assert [r.site_id for r in results] == ["kho"]
+    assert [r.site_id for r in results] == ["warehouse"]
     assert await _review_ids(runtime) == {"1.0-k"}
     assert await _synced_until(runtime, "demo") is None, (
         "a failed site keeps its old mark to re-read next cycle"

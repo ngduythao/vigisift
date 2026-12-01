@@ -42,7 +42,7 @@ SEED = [
 
 
 @pytest.fixture(scope="session", autouse=True)
-def test_database() -> None:
+def create_test_database() -> None:
     """Create the test database if missing (Postgres in compose only creates `vigisift`)."""
     admin = "postgresql://postgres:postgres@127.0.0.1:5434/postgres"
     with psycopg.connect(admin, autocommit=True) as connection:

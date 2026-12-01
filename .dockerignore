@@ -1,7 +1,6 @@
 *
 !pyproject.toml
 !uv.lock
-!README.md
 !src/
 !scripts/
 **/__pycache__

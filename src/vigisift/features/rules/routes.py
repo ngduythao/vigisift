@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from vigisift.dependencies import RuntimeDep, SessionDep
+from vigisift.domain.alert import CAMERA_NAME
 from vigisift.domain.rules import PRESETS, CameraRules, InvalidRulesError, validated
 from vigisift.features.auth.guard import AdminOperator
 from vigisift.features.rules import repository
@@ -14,7 +15,7 @@ from vigisift.ports.frigate import FrigateSite
 
 router = APIRouter(tags=["rules"])
 
-Camera = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+Camera = Annotated[str, Path(pattern=CAMERA_NAME)]
 
 
 class RulesBody(BaseModel):
@@ -90,7 +91,7 @@ async def put_rules(
 ) -> RulesView:
     """Save the rules and push them to the site's Frigate right away. Admin only.
 
-    Save first, push after: with Frigate off the rules are still kept and reconcile
+    Save first, push after: with Frigate off the rules are still kept and rule sync
     pushes them later; the push result is in `applied` and `apply_error`.
     """
     try:
