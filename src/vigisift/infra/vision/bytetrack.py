@@ -9,12 +9,12 @@ MIT); ByteTrack's own filter comes from deep_sort, which is GPL-3.0. Licences: L
 Deviations from ByteTrack, each needed here:
 - numpy in place of torch, cython_bbox and scipy; IoU without cython_bbox's +1 pixel (boxes
   are fractions of the frame);
-- track ids from the caller, not a process-wide counter;
+- track ids counted per tracker, not by a process-wide counter;
 - a lost track isn't dropped for overlapping a visible one (as in OC-SORT): that is exactly a
   person hidden behind someone walking past.
 """
 
-from collections.abc import Callable
+import itertools
 from enum import IntEnum
 from typing import Any
 
@@ -175,7 +175,6 @@ class BYTETracker:
         match_thresh: float = 0.8,
         track_buffer: int = 30,
         frame_rate: float = 30,
-        next_id: Callable[[], int] | None = None,
     ) -> None:
         self.tracked_stracks: list[STrack] = []
         self.lost_stracks: list[STrack] = []
@@ -186,8 +185,7 @@ class BYTETracker:
         self.det_thresh = track_thresh + 0.1
         self.max_time_lost = int(frame_rate / 30.0 * track_buffer)
         self.kalman_filter = KalmanFilter()
-        counter = iter(range(1, 1 << 62))
-        self._next_id = next_id or (lambda: next(counter))
+        self._ids = itertools.count(1)
 
     def update(self, tlbrs: FloatArray, scores: FloatArray) -> list[STrack]:
         """One frame's detections (boxes as x1, y1, x2, y2); returns the tracks shown now."""
@@ -284,7 +282,7 @@ class BYTETracker:
             track = detections[inew]
             if track.score < self.det_thresh:
                 continue
-            track.activate(self.kalman_filter, self.frame_id, self._next_id())
+            track.activate(self.kalman_filter, self.frame_id, next(self._ids))
             activated_stracks.append(track)
 
         for track in self.lost_stracks:

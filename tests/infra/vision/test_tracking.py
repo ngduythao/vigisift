@@ -1,10 +1,11 @@
 import numpy as np
 
-from vigisift.domain.boxes import Detection
+from vigisift.domain.boxes import ClipBoxes, Detection
 from vigisift.infra.vision.bytetrack import ious, linear_assignment
 from vigisift.infra.vision.tracking import track_clip
 
 START = {"person": 0.4, "backpack": 0.3}
+REAL = {"person": 0.6, "backpack": 0.7}
 Frames = list[tuple[float, list[Detection]]]
 
 
@@ -12,8 +13,12 @@ def _person(x: float, score: float = 0.9, y: float = 0.1, h: float = 0.6) -> Det
     return Detection("person", score, (x, y, 0.2, h))
 
 
+def _clip(frames: Frames) -> ClipBoxes:
+    return track_clip(640, 480, 0.1, frames, track_score=START, true_positive=REAL)
+
+
 def _ids(frames: Frames) -> list[set[int]]:
-    clip = track_clip(640, 480, 0.1, frames, track_score=START)
+    clip = _clip(frames)
     return [{b.track for b in frame.boxes} for frame in clip.frames]
 
 
@@ -46,7 +51,7 @@ def test_two_people_crossing_keep_their_own_ids() -> None:
         left, right = _person(0.1 + s * 0.02), _person(0.7 - s * 0.02)
         # While they pass, the one behind is hidden.
         frames.append((s / 10, [left] if 12 <= s <= 17 else [left, right]))
-    clip = track_clip(640, 480, 0.1, frames, track_score=START)
+    clip = track_clip(640, 480, 0.1, frames, track_score=START, true_positive=REAL)
 
     def ids_by_side(index: int) -> list[int]:
         return [b.track for b in sorted(clip.frames[index].boxes, key=lambda b: b.box[0])]
@@ -63,13 +68,27 @@ def test_a_faint_box_continues_a_person_but_never_starts_one() -> None:
     assert all(ids == {1} for ids in seen[2:]), "half hidden kept its box; faint noise none"
 
 
-def test_each_label_is_tracked_apart_with_unique_ids() -> None:
+def test_each_label_is_numbered_on_its_own() -> None:
     bag = Detection("backpack", 0.8, (0.1, 0.4, 0.1, 0.1))
-    frames = [(s / 10, [_person(0.1), bag]) for s in range(5)]
+    frames = [(s / 10, [_person(0.1), _person(0.6), bag]) for s in range(5)]
 
-    clip = track_clip(640, 480, 0.1, frames, track_score=START)
+    clip = track_clip(640, 480, 0.1, frames, track_score=START, true_positive=REAL)
 
-    assert {(b.label, b.track) for b in clip.frames[-1].boxes} == {("person", 1), ("backpack", 2)}
+    assert sorted((b.label, b.track) for b in clip.frames[-1].boxes) == [
+        ("backpack", 1),
+        ("person", 1),
+        ("person", 2),
+    ]
+
+
+def test_a_track_that_never_scores_like_a_real_object_is_hidden() -> None:
+    """Frigate's rule: a dark patch of hair seen as a bag at 0.4-0.5 isn't drawn."""
+    hair = Detection("backpack", 0.45, (0.2, 0.2, 0.1, 0.1))
+    frames = [(s / 10, [_person(0.1), hair]) for s in range(20)]
+
+    seen = {(b.label, b.track) for frame in _clip(frames).frames for b in frame.boxes}
+
+    assert seen == {("person", 1)}
 
 
 def test_someone_hidden_longer_than_the_buffer_comes_back_new() -> None:
@@ -100,3 +119,30 @@ def test_iou_and_assignment_edge_cases() -> None:
         np.array([[0.1, 0.9], [0.9, 0.95]]), 0.5
     )
     assert (matches, unmatched_rows, unmatched_columns) == ([(0, 0)], [1], [1])
+
+
+def test_numbers_run_without_gaps_over_what_is_shown() -> None:
+    weak = _person(0.6, score=0.45)  # tracked first, never real enough to show
+    frames = [(s / 10, [weak] + ([_person(0.1)] if s >= 2 else [])) for s in range(20)]
+
+    seen = {b.track for frame in _clip(frames).frames for b in frame.boxes}
+
+    assert seen == {1}
+
+
+def test_a_flickering_box_counts_its_missing_frames_as_zero() -> None:
+    """Unsure at first (0.55), then seen one frame in three at 0.9: with misses as 0, as Frigate
+    counts them, the median of 10 never reaches 0.6; skipping misses it would reach 0.9."""
+    frames = [(s / 10, [_person(0.1, 0.55)]) for s in range(3)]
+    frames += [(s / 10, [_person(0.1)] if s % 3 == 0 else []) for s in range(3, 30)]
+
+    assert set().union(*_ids(frames)) == set()
+
+
+def test_ids_do_not_depend_on_the_process() -> None:
+    """Two people first seen in the same frame are numbered in detection order."""
+    frames = [(s / 10, [_person(0.1), _person(0.6)]) for s in range(5)]
+
+    first = sorted(_clip(frames).frames[-1].boxes, key=lambda b: b.box[0])
+
+    assert [b.track for b in first] == [1, 2]
