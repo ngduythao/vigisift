@@ -5,6 +5,9 @@ multi-ecosystem-groups:
   weekly:
     schedule:
       interval: weekly
+    # Conventional Commits, like every other commit here.
+    commit-message:
+      prefix: "chore(deps)"
 
 updates:
   - package-ecosystem: github-actions
