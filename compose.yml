@@ -40,7 +40,7 @@ services:
       - mosquitto-data:/mosquitto/data
 
   mediamtx:
-    image: bluenviron/mediamtx:1.21.4-ffmpeg
+    image: bluenviron/mediamtx:1.22.1-ffmpeg
     restart: unless-stopped
     networks: [media]
     ports:
@@ -70,7 +70,7 @@ services:
   # password is printed in the first run's log: `docker compose logs frigate | grep -i password`.
   # Port 5000 (unauthenticated API) is open only on the compose network, for VigiSift.
   frigate:
-    image: ghcr.io/blakeblackshear/frigate:0.18.3
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
     restart: unless-stopped
     networks: [broker, media]
     shm_size: "256mb"
