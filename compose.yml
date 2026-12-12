@@ -54,7 +54,7 @@ services:
   # Valkey (BSD-3) instead of Redis: since 7.4 Redis moved to RSALv2/SSPL and is no longer
   # open source. Valkey speaks the Redis protocol, so the `redis` client and `redis://` URL stay.
   valkey:
-    image: valkey/valkey:9.2.1-alpine
+    image: valkey/valkey:9.2.2-alpine
     restart: unless-stopped
     command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD:-vigisift-dev}"]
     networks: [backend]
