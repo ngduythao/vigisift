@@ -147,17 +147,19 @@ Postgres. API docs are off unless `API_DOCS=true`.
 
 Back up first (`docker compose exec backup /backup.sh`), stop the old api, then start the new one:
 it runs the migrations the database lacks. A migration gives up on a lock after 5 s and the start
-fails, saying so; an older api refuses a database migrated past it.
+fails, saying so.
 
-To go back a version, undo its migrations with the NEWER image before starting the older one:
+To go back a version, undo the newer migrations with the NEWER image, then start the older one.
+The older version's last migration is the highest `vNNNN` in its
+`src/vigisift/infra/db/migrations/versions/`; `0001` for a version from before migrations.
 
 ```bash
 docker compose stop api
-docker compose run --rm --no-deps api alembic history   # find the older version's head
 docker compose run --rm --no-deps api alembic downgrade <revision>
 ```
 
-The first migration can't be undone; restore the backup instead.
+An older version with migrations refuses a database migrated past it; one from before them
+doesn't check.
 
 A new Postgres major version needs the `backup` image's matching tag (`17-alpine-…`): pg_dump
 refuses a newer server.

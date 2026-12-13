@@ -1,6 +1,6 @@
--- The schema before migrations, as the old `schema.sql` left it. Every statement is idempotent, so this
--- also brings a database made by any earlier version up to here. Frozen: change the schema with
--- a new migration (docs/01-source-guide.md, "Changing the schema").
+-- The schema before migrations, as the old `schema.sql` left it. Every statement is idempotent,
+-- so this also brings a database made by any earlier version up to here. Frozen: change the
+-- schema with a new migration (docs/01-source-guide.md, "Changing the schema").
 
 CREATE TABLE IF NOT EXISTS devices (
     id          TEXT PRIMARY KEY,

@@ -43,14 +43,11 @@ SEED = [
 
 @pytest.fixture(scope="session", autouse=True)
 def create_test_database() -> None:
-    """Create the test database if missing (Postgres in compose only creates `vigisift`)."""
+    """A new test database each run: a migration from another branch mustn't linger in it."""
     admin = "postgresql://postgres:postgres@127.0.0.1:5434/postgres"
     with psycopg.connect(admin, autocommit=True) as connection:
-        exists = connection.execute(
-            "SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DATABASE,)
-        ).fetchone()
-        if exists is None:
-            connection.execute(f'CREATE DATABASE "{TEST_DATABASE}"')
+        connection.execute(f'DROP DATABASE IF EXISTS "{TEST_DATABASE}" WITH (FORCE)')
+        connection.execute(f'CREATE DATABASE "{TEST_DATABASE}"')
 
 
 @pytest.fixture

@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import os
 import pathlib
 import subprocess
@@ -22,13 +23,11 @@ from vigisift.infra.db.database import (
     alembic_config,
     create_engine,
     migrate,
-    sql_statements,
 )
 
 ADMIN_URL = "postgresql://postgres:postgres@127.0.0.1:5434/postgres"
 FRESH = "vigisift_test_fresh"
-ROOT = pathlib.Path(__file__).parents[3]
-BASELINE_SQL = ROOT / "src/vigisift/infra/db/migrations/versions/v0001_baseline.sql"
+PYPROJECT = str(pathlib.Path(__file__).parents[3] / "pyproject.toml")
 
 
 @pytest.fixture
@@ -56,15 +55,27 @@ async def test_engine() -> AsyncIterator[AsyncEngine]:
     await engine.dispose()
 
 
-def _head() -> str | None:
+def _scripts() -> ScriptDirectory:
     config = Config()
     config.set_main_option("script_location", MIGRATIONS)
-    return ScriptDirectory.from_config(config).get_current_head()
+    return ScriptDirectory.from_config(config)
+
+
+def _head() -> str | None:
+    return _scripts().get_current_head()
 
 
 async def _alembic(engine: AsyncEngine, run: Callable[[Connection], None]) -> None:
     async with engine.begin() as connection:
         await connection.run_sync(run)
+
+
+async def _up(engine: AsyncEngine, revision: str) -> None:
+    await _alembic(engine, lambda c: command.upgrade(alembic_config(c), revision))
+
+
+async def _down(engine: AsyncEngine, revision: str) -> None:
+    await _alembic(engine, lambda c: command.downgrade(alembic_config(c), revision))
 
 
 async def _version(engine: AsyncEngine) -> str | None:
@@ -93,14 +104,14 @@ async def _schema(engine: AsyncEngine) -> list[tuple[object, ...]]:
 
 
 async def test_instances_starting_together_on_an_empty_database(
-    fresh_database: str, fresh: AsyncEngine
+    fresh_database: str, fresh: AsyncEngine, tmp_path: pathlib.Path
 ) -> None:
     """Each a process of its own, as deployed: Alembic keeps its state per process."""
     env = {**os.environ, "DATABASE_URL": fresh_database}
     runs = [
         await asyncio.create_subprocess_exec(
-            *(sys.executable, "-m", "alembic", "upgrade", "head"),
-            cwd=ROOT,
+            *(sys.executable, "-m", "alembic", "-c", PYPROJECT, "upgrade", "head"),
+            cwd=tmp_path,  # away from the project's .env
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -115,9 +126,9 @@ async def test_instances_starting_together_on_an_empty_database(
 async def test_a_database_from_before_migrations_is_brought_up_with_its_data(
     fresh: AsyncEngine,
 ) -> None:
+    await _up(fresh, "0001")  # the old schema.sql, then made to look like before migrations:
     async with fresh.begin() as connection:
-        for statement in sql_statements(BASELINE_SQL.read_text()):
-            await connection.execute(text(statement))
+        await connection.execute(text("DROP TABLE alembic_version"))
         await connection.execute(text("CREATE TABLE schema_state (sha TEXT NOT NULL)"))
         await connection.execute(
             text(
@@ -135,14 +146,20 @@ async def test_a_database_from_before_migrations_is_brought_up_with_its_data(
         ).scalar() is None
 
 
-async def test_every_migration_undoes_and_redoes_to_the_same_schema(fresh: AsyncEngine) -> None:
-    await migrate(fresh)
-    current = await _schema(fresh)
-
-    await _alembic(fresh, lambda c: command.downgrade(alembic_config(c), "0001"))
-    await _alembic(fresh, lambda c: command.upgrade(alembic_config(c), "head"))
-
-    assert await _schema(fresh) == current
+async def test_each_migration_undoes_exactly_what_it_did(fresh: AsyncEngine) -> None:
+    """Up, down and up again, one at a time: a downgrade that leaves something behind, or
+    removes too much, shows as a different schema."""
+    revisions = [script.revision for script in reversed(list(_scripts().walk_revisions()))]
+    await _up(fresh, revisions[0])  # the baseline can't be undone
+    before = await _schema(fresh)
+    for parent, revision in itertools.pairwise(revisions):
+        await _up(fresh, revision)
+        after = await _schema(fresh)
+        await _down(fresh, parent)
+        assert await _schema(fresh) == before, f"{revision} down"
+        await _up(fresh, revision)
+        assert await _schema(fresh) == after, f"{revision} up again"
+        before = after
 
 
 async def test_an_unchanged_schema_takes_no_lock_on_busy_tables(test_engine: AsyncEngine) -> None:
@@ -174,7 +191,9 @@ async def test_a_pending_migration_gives_up_on_a_held_lock_instead_of_freezing(
     finally:
         # Put the version back rather than migrate: later migrations needn't be idempotent.
         async with test_engine.begin() as connection:
-            await connection.execute(text("INSERT INTO alembic_version VALUES (:v)"), {"v": head})
+            await connection.execute(
+                text("INSERT INTO alembic_version VALUES (:v) ON CONFLICT DO NOTHING"), {"v": head}
+            )
 
 
 async def test_an_older_version_refuses_a_database_migrated_past_it(fresh: AsyncEngine) -> None:
@@ -190,8 +209,7 @@ async def test_an_older_version_refuses_a_database_migrated_past_it(fresh: Async
 def test_the_alembic_command_finds_the_same_migrations() -> None:
     """The way to inspect or undo migrations in a deployment (docs/04-deploy.md, "Upgrading")."""
     heads = subprocess.run(
-        [sys.executable, "-m", "alembic", "heads"],
-        cwd=ROOT,
+        [sys.executable, "-m", "alembic", "-c", PYPROJECT, "heads"],
         capture_output=True,
         text=True,
         check=True,

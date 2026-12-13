@@ -26,18 +26,6 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
-def sql_statements(sql: str) -> list[str]:
-    """Strip comments first, split statements after.
-
-    The other way round, a ; inside a comment cuts a statement in two, and Postgres
-    reports "syntax error at end of input" somewhere nobody expects.
-    """
-    code = "\n".join(
-        line for line in sql.splitlines() if line.strip() and not line.strip().startswith("--")
-    )
-    return [chunk for chunk in code.split(";") if chunk.strip()]
-
-
 def alembic_config(connection: Connection) -> Config:
     """Alembic's settings, for running migrations on this connection (migrations/env.py)."""
     config = Config()

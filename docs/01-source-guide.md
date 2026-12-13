@@ -99,8 +99,11 @@ uv run alembic revision --rev-id 0002 -m "add x"
 ```
 
 Write `upgrade` and `downgrade` in SQL with `op.execute`, in the new file under
-`infra/db/migrations/versions/`. `make test` checks that every migration undoes and redoes to the
-same schema. Never edit one that has run somewhere; add another.
+`infra/db/migrations/versions/`. Missing migrations run in one transaction, so no
+`CREATE INDEX CONCURRENTLY`, and a long data update holds its locks until the end. `make test`
+runs each migration up, down and up again, comparing the schema. Never edit one that has run
+somewhere; add another. Before leaving a branch whose migration ran on your dev database,
+`uv run alembic downgrade -1`.
 
 ## Try it
 

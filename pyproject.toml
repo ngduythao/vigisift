@@ -67,7 +67,7 @@ addopts = "-q"
 asyncio_mode = "auto"
 
 [tool.alembic]
-# The `alembic` command, e.g. `docker compose run --rm api alembic current` (docs/04-deploy.md).
+# The `alembic` command, e.g. `docker compose run --rm --no-deps api alembic current`.
 script_location = "vigisift.infra.db:migrations"
 file_template = "v%%(rev)s_%%(slug)s"
 
