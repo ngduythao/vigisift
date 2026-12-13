@@ -4,7 +4,7 @@
 server behind it. `demo.js` loads before the page's own script and answers its API calls in the
 browser from recorded data:
 
-- The queue, history and metrics come from 4 recorded alerts. Verdicts change them for the
+- The queue, history and metrics come from 6 recorded alerts. Verdicts change them for the
   current tab only, and a reload starts over.
 - Clips are the MP4 files Frigate recorded for those alerts.
 - The live connection reports itself as live but sends nothing. Device commands and the assistant
@@ -13,17 +13,18 @@ browser from recorded data:
 
 ## What was recorded
 
-A clean stack (`make demo`) with `qwen3-vl:8b-instruct`, rules from
-`evals/shoplifting/rules.json` on the eval camera, and two fake cameras:
+The `make demo` stack with `qwen3.5:9b`, rules from `evals/shoplifting/rules.json` on the eval
+camera, and two fake cameras:
 
-| Camera | Video | Alerts |
+| Camera | Video | Alerts kept |
 |---|---|---|
-| `eval_cam` | 6 staged clips from the Shoplifting Dataset (MNNIT, CC BY 4.0): 4 thefts, 2 normal | 6 recorded, 2 kept: the normal clips |
+| `eval_cam` | staged clips from the Shoplifting Dataset (MNNIT, CC BY 4.0), eval run 19 | 3 thefts it flagged, 1 normal clip |
 | `shop_aisle` | `store-aisle-detection.mp4` (intel-iot-devkit, CC BY 4.0) | 2, normal |
 
-The AI text is exactly what the model wrote. The demo keeps 4 of the 8 recorded alerts
-(`demo_site.py drop`), so it shows the console; [the eval](../docs/03-eval.md) has the
-theft-detection numbers.
+The AI text is exactly what the model wrote. The thefts were picked from those it flagged, after
+checking each description against the video, so the demo shows the console, not the catch rate:
+[the eval](../docs/03-eval.md) has that (16/30 thefts flagged). Other alerts were removed with
+`demo_site.py drop`.
 
 ## Rebuild and publish
 
