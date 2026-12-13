@@ -1,6 +1,8 @@
 import asyncio
 import base64
 import hashlib
+import hmac
+import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -25,6 +27,7 @@ from vigisift.features.costs.routes import router as costs_router
 from vigisift.features.devices import jobs as device_jobs
 from vigisift.features.devices.handlers import on_ack, on_status
 from vigisift.features.devices.routes import router as devices_router
+from vigisift.features.health.pipeline import pipeline_status
 from vigisift.features.retention import jobs as retention_jobs
 from vigisift.features.review.routes import router as review_router
 from vigisift.features.rules import jobs as rule_jobs
@@ -40,6 +43,8 @@ from vigisift.ports.messaging import MqttClient
 from vigisift.ports.rule_check import IndicatorPicker
 from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime
+
+log = logging.getLogger(__name__)
 
 # API instances in the same group share messages instead of each handling its
 # own copy. STATUS is the exception: it is retained, the broker doesn't send
@@ -215,6 +220,30 @@ def create_app(
         runtime: Runtime = request.app.state.runtime
         checks = {"mqtt": runtime.mqtt.is_connected(), "events": runtime.events.is_connected()}
         return JSONResponse(checks, status_code=200 if all(checks.values()) else 503)
+
+    @app.get("/healthz/pipeline", include_in_schema=False)
+    async def healthz_pipeline(request: Request) -> JSONResponse:
+        """For a monitor (deploy/gatus): unreachable sites and missing AI summaries, behind a
+        token since it tells which sites are blind. 503 when the check can't run."""
+        runtime: Runtime = request.app.state.runtime
+        token = runtime.settings.monitor_token
+        if token is None:
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        expected = f"Bearer {token.get_secret_value()}".encode()
+        if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
+            return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+        try:
+            async with runtime.session() as session:
+                status = await pipeline_status(
+                    session, runtime.settings.frigate_reconcile_interval_sec
+                )
+        except Exception as error:
+            # Down, starting, out of connections, a wrong password: all show as the database.
+            log.warning("pipeline check can't read the database: %r", error, exc_info=True)
+            # Empty lists, so the monitor's site and summary checks don't page for this too.
+            body = {"database": False, "stale_sites": [], "sites_without_summaries": []}
+            return JSONResponse(body, status_code=503)
+        return JSONResponse({"database": True, **status.as_json()})
 
     # Read once and served from memory, with the policy hashed from these same bytes: a page
     # edited on disk without a restart can't drift from its hashes and go blank.

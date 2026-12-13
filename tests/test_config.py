@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from vigisift.config import Settings
+from vigisift.config import DEV_MONITOR_TOKEN, Settings
 
 
 def test_an_empty_value_from_compose_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -18,6 +18,7 @@ def test_an_empty_value_from_compose_counts_as_unset(monkeypatch: pytest.MonkeyP
         "FRIGATE_CREDENTIALS",
         "MQTT_PASSWORD",
         "ANTHROPIC_API_KEY",
+        "MONITOR_TOKEN",
     ):
         monkeypatch.setenv(name, "")
 
@@ -31,6 +32,7 @@ def test_an_empty_value_from_compose_counts_as_unset(monkeypatch: pytest.MonkeyP
     assert settings.frigate_credentials == {}
     assert settings.mqtt_password == "vigisift"
     assert settings.anthropic_api_key is None
+    assert settings.monitor_token is None
 
 
 def test_the_anthropic_key_can_live_in_the_env_file(
@@ -43,6 +45,7 @@ def test_the_anthropic_key_can_live_in_the_env_file(
         "DATABASE_URL=postgresql+asyncpg://x\nANTHROPIC_API_KEY=sk-test\n"
         # compose's own variables share the file: not settings, and not errors.
         "POSTGRES_PASSWORD=x\nVALKEY_PASSWORD=y\nFORWARDED_ALLOW_IPS=*\n"
+        "TELEGRAM_BOT_TOKEN=1:t\nTELEGRAM_CHAT_ID=42\n"
     )
 
     settings = Settings(_env_file=env)
@@ -104,3 +107,18 @@ def test_a_real_deployment_with_its_own_password_starts() -> None:
         mqtt_host="mqtt.example.com",
         mqtt_password="a long new password",
     )
+
+
+def test_the_dev_monitor_token_is_refused_in_a_real_deployment() -> None:
+    with pytest.raises(ValidationError, match="MONITOR_TOKEN"):
+        Settings(
+            _env_file=None,
+            database_url="postgresql+asyncpg://x",
+            mqtt_host="mqtt.example.com",
+            mqtt_password="a long new password",
+            monitor_token=DEV_MONITOR_TOKEN,
+        )
+
+
+def test_the_dev_monitor_token_is_fine_in_development() -> None:
+    Settings(_env_file=None, database_url="postgresql+asyncpg://x", monitor_token=DEV_MONITOR_TOKEN)

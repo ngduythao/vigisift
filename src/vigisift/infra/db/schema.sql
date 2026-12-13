@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS camera_alerts (
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_started ON camera_alerts (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_site_started ON camera_alerts (site_id, started_at DESC);
+-- Which cameras get summaries, for the monitor's check (features/health/pipeline.py).
+CREATE INDEX IF NOT EXISTS idx_alerts_summarised ON camera_alerts (site_id, camera, started_at)
+    WHERE summary IS NOT NULL;
 
 -- The people watching cameras. There is no default account: create one with
 -- scripts/create_operator.py. Only an argon2id hash is stored, never the password.

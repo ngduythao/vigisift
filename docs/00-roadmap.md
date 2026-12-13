@@ -64,3 +64,4 @@ without consent; Kubernetes; training before prompts are shown not to be enough.
 | D4 fix 2 | Frigate's true-positive rule (people 0.6, bags 0.7); ids per label | hair-as-backpack box gone |
 | Audit A–F | full-repo audit fixed: MQTT and Valkey failures, re-check locking, sign-in lockout, compose isolation, assistant budget, console focus and verdicts | each PR audited independently |
 | 3.14 | CI and dev on Python 3.14, like the image | |
+| Ops | Postgres backups every 6 hours; Gatus checks api, database, sites, summaries, Ollama, backups | Telegram alerts |

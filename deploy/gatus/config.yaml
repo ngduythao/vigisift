@@ -1,0 +1,99 @@
+# Gatus watches the stack and sends alerts (docs/04-deploy.md, "Monitoring"). It runs on the same
+# machine, so it can't report that machine down: point an outside check at it for that.
+ui:
+  title: VigiSift status
+  header: VigiSift
+
+storage:
+  type: sqlite
+  path: /data/data.db
+
+alerting:
+  telegram:
+    token: "${TELEGRAM_BOT_TOKEN}"
+    id: "${TELEGRAM_CHAT_ID}"
+    default-alert:
+      # 3 failed checks a minute apart before alerting, so a restart doesn't page anyone.
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
+
+# One endpoint per problem: Gatus alerts once per endpoint, so a site down for a week must not
+# hide the database going down meanwhile.
+endpoints:
+  - name: api
+    group: vigisift
+    url: http://api:8000/healthz
+    interval: 1m
+    conditions:
+      # 503 while MQTT or Valkey is down.
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram
+        description: "VigiSift is down or lost MQTT or Valkey"
+
+  - name: database
+    group: vigisift
+    url: http://api:8000/healthz/pipeline
+    interval: 1m
+    headers:
+      Authorization: "Bearer ${MONITOR_TOKEN}"
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram
+        description: "the database can't be read"
+
+  - name: sites
+    group: vigisift
+    url: http://api:8000/healthz/pipeline
+    interval: 1m
+    headers:
+      Authorization: "Bearer ${MONITOR_TOKEN}"
+    conditions:
+      # A site's Frigate API unread for 3 reconcile cycles (15 minutes by default).
+      - "len([BODY].stale_sites) == 0"
+    alerts:
+      - type: telegram
+        description: "a site's Frigate can't be reached: Frigate down, network or credentials"
+
+  - name: summaries
+    group: vigisift
+    url: http://api:8000/healthz/pipeline
+    interval: 1m
+    headers:
+      Authorization: "Bearer ${MONITOR_TOKEN}"
+    conditions:
+      # A site where most alerts of the last hour have no AI summary.
+      - "len([BODY].sites_without_summaries) == 0"
+    alerts:
+      - type: telegram
+        description: "alerts arrive without AI summaries: a vision model down or overloaded"
+
+  # Ollama on this machine, with the model pulled. Without a local Ollama, delete this block.
+  - name: ollama
+    group: vigisift
+    url: "${OLLAMA_URL}/api/show"
+    method: POST
+    body: '{"model": "${VLM_MODEL}"}'
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram
+        description: "Ollama isn't answering or lacks the model: no AI summaries from this machine"
+
+# The backup service pushes each run's result here (compose.yml, `backup`).
+external-endpoints:
+  - name: backup
+    group: vigisift
+    token: "${MONITOR_TOKEN}"
+    heartbeat:
+      # Backups run every 6 hours. Gatus looks every 7, so a missed run shows within 14 hours.
+      interval: 7h
+    alerts:
+      # One failed run or one missed check is enough.
+      - type: telegram
+        description: "database backup failed or didn't run"
+        failure-threshold: 1
+        success-threshold: 1

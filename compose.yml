@@ -1,6 +1,7 @@
-# Networks: only the api reaches Postgres and Valkey (`backend`). Frigate and MediaMTX parse
-# untrusted camera streams, so they get only what they need: the broker and each other. Ports
-# published on 127.0.0.1 below still reach every service from the host.
+# Networks: only the api reaches Postgres (`db`, with the backup job) and Valkey (`backend`).
+# Frigate and MediaMTX parse untrusted camera streams, so they get only what they need: the
+# broker and each other. Ports published on 127.0.0.1 below still reach every service from the
+# host.
 #
 # Passwords: the defaults are public development values. For anything but a laptop set
 # POSTGRES_PASSWORD (before the first `up`: Postgres reads it only when it creates its data;
@@ -17,7 +18,7 @@ services:
     volumes:
       # Named, so `docker compose down` and `up` keep the database.
       - postgres-data:/var/lib/postgresql/data
-    networks: [backend]
+    networks: [db]
     ports:
       - "127.0.0.1:5434:5432"
     healthcheck:
@@ -104,7 +105,7 @@ services:
   api:
     build: .
     restart: unless-stopped
-    networks: [backend, broker, edge]
+    networks: [db, backend, broker, edge, monitor]
     depends_on:
       postgres:
         condition: service_healthy
@@ -141,6 +142,8 @@ services:
       FRIGATE_CA_FILE: ${FRIGATE_CA_FILE:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-}
       REVIEWED_RETENTION_DAYS: ${REVIEWED_RETENTION_DAYS:-}
+      # For Gatus below. The default is public: set your own beyond a laptop.
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-vigisift-dev-monitor}
       # Boxes over clips: BOX_MODEL_PATH=/models/yolov9-t-320.onnx
       # (docs/04-deploy.md, "Boxes over clips").
       BOX_MODEL_PATH: ${BOX_MODEL_PATH:-}
@@ -190,6 +193,68 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
+  # pg_dump every 6 hours, keeping 7 daily, 4 weekly and 3 monthly (docs/04-deploy.md,
+  # "Backups"). Each run reports to Gatus, which alerts when one fails or none arrives. Runs as
+  # root: the named volume is root's, and the job only reads Postgres. Its major version must
+  # match Postgres's.
+  backup:
+    image: prodrigestivill/postgres-backup-local:16-alpine-8cdc61e
+    restart: unless-stopped
+    networks: [db, monitor]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gatus:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: vigisift
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      SCHEDULE: "@every 6h"
+      # Also when the container starts: `@every` counts from then.
+      BACKUP_ON_START: "TRUE"
+      BACKUP_KEEP_MONTHS: 3
+      TZ: ${TZ:-UTC}
+      WEBHOOK_POST_BACKUP_URL: http://gatus:8080/api/v1/endpoints/vigisift_backup/external?success=true
+      WEBHOOK_ERROR_URL: http://gatus:8080/api/v1/endpoints/vigisift_backup/external?success=false&error=backup-failed
+      # Split on spaces by the image's hook, so the token must be letters and digits.
+      WEBHOOK_EXTRA_ARGS: --fail --retry-connrefused --oauth2-bearer ${MONITOR_TOKEN:-vigisift-dev-monitor}
+    volumes:
+      - postgres-backups:/backups
+    tmpfs:
+      # The base image declares this volume; unused here, it would linger as an anonymous one.
+      - /var/lib/postgresql/data
+    healthcheck:
+      # The image checks every 5 minutes, which would hold `make demo` (--wait) that long.
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/"]
+      interval: 5m
+      timeout: 3s
+      start_period: 1m
+      start_interval: 2s
+
+  # Health checks and alerts (deploy/gatus/config.yaml): status page on 127.0.0.1:8090,
+  # Telegram once TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
+  gatus:
+    image: twinproduction/gatus:v5.38.0
+    restart: unless-stopped
+    networks: [monitor]
+    environment:
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-vigisift-dev-monitor}
+      OLLAMA_URL: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      # The model Frigate summarises with.
+      VLM_MODEL: ${RULE_CHECK_MODEL:-qwen3.5:9b}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    extra_hosts:
+      # To check Ollama on the host, as the api reaches it.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deploy/gatus/config.yaml:/config/config.yaml:ro
+      - gatus-data:/data
+    ports:
+      - "127.0.0.1:8090:8080"
+
   # HTTPS in front of the console: docs/04-deploy.md, "Production". FORWARDED_ALLOW_IPS='*' there
   # is for the local recipe only: Frigate and Mosquitto share a network with the api too, so for
   # real use list Caddy's address instead.
@@ -207,12 +272,17 @@ services:
       - "127.0.0.1:8443:8443"
 
 networks:
+  db:
   backend:
   broker:
   media:
   edge:
+  # The api, the backup job and Gatus.
+  monitor:
 
 volumes:
   postgres-data:
   mosquitto-data:
   frigate-media:
+  postgres-backups:
+  gatus-data:

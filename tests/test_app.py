@@ -45,6 +45,12 @@ async def test_the_health_check_reports_mqtt_and_events(
     assert broker_down.status_code == 503 and broker_down.json()["mqtt"] is False
 
 
+async def test_the_pipeline_check_is_off_without_a_monitor_token(anonymous: AsyncClient) -> None:
+    response = await anonymous.get("/healthz/pipeline")
+
+    assert response.status_code == 404
+
+
 async def test_the_page_allows_only_its_own_inline_script_and_style(
     anonymous: AsyncClient,
 ) -> None:

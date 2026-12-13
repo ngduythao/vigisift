@@ -61,7 +61,58 @@ whole Frigate config, so keep the link on a private network or VPN.
 
 Daily, alerts nobody judged, LLM calls, telemetry and finished commands go after `RETENTION_DAYS`
 (90); judged alerts after `REVIEWED_RETENTION_DAYS` (365). Frigate deletes alert clips after 7
-days, so older alerts keep their text only.
+days, so older alerts keep their text only. Backups keep deleted rows up to 3 months longer.
+
+## Backups
+
+The `backup` service ([postgres-backup-local](https://github.com/prodrigestivill/docker-postgres-backup-local))
+dumps the database when it starts and every 6 hours into the `postgres-backups` volume: every dump of the last 24
+hours in `last/`, plus the latest of each of 7 days, 4 weeks and 3 months. Run one now with
+`docker compose exec backup /backup.sh`.
+
+The volume is on the same disk as the database. Copy dumps to another machine, encrypted (they
+hold password hashes and descriptions of people), for example daily from the project folder:
+
+```bash
+docker compose cp -L backup:/backups/daily/vigisift-latest.sql.gz ./vigisift-$(date +%F).sql.gz
+```
+
+Restore: pick a dump by its date, from `docker compose exec backup ls -l /backups/last
+/backups/daily`, or a copy. After data loss, the `latest` links may already point at a dump of the
+empty database.
+
+```bash
+docker compose cp backup:/backups/last/vigisift-YYYYMMDD-HHMMSS.sql.gz ./vigisift-YYYY-MM-DD.sql.gz
+docker compose stop api backup
+docker compose exec postgres dropdb -U postgres --force vigisift
+docker compose exec postgres createdb -U postgres vigisift
+gunzip -c vigisift-YYYY-MM-DD.sql.gz |
+  docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d vigisift
+docker compose start api backup
+```
+
+## Monitoring
+
+[Gatus](https://github.com/TwiN/gatus) checks every minute and shows a status page at
+http://127.0.0.1:8090 (`deploy/gatus/config.yaml`). It alerts after 3 failed checks in a row
+(`backup` after 1), and again once resolved:
+
+| Check | Fails when |
+|---|---|
+| `api` | MQTT or Valkey is down (`/healthz`) |
+| `database` | the database can't be read |
+| `sites` | a site's Frigate API went unread for 3 reconcile cycles (15 minutes by default) |
+| `summaries` | at a site, most alerts that ended in the last hour have no AI summary (only cameras summarised in the last 30 days count) |
+| `ollama` | Ollama on this machine doesn't answer or lacks `RULE_CHECK_MODEL`; delete it from the config without a local Ollama |
+| `backup` | a backup failed, or none arrived for 7 to 14 hours |
+
+Telegram: create a bot with `@BotFather`, send it a message, read the chat id from
+`https://api.telegram.org/bot<token>/getUpdates`, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
+in `.env`, then `docker compose up -d gatus`. Gatus can also send email, Slack, ntfy and more.
+
+The last three checks read `/healthz/pipeline`, which needs `Authorization: Bearer
+<MONITOR_TOKEN>`: it tells which sites are blind. Gatus runs on the same machine, so it can't
+report that machine down; an outside uptime check on the console covers that.
 
 ## Production
 
@@ -76,6 +127,7 @@ Behind a TLS reverse proxy, set:
 | new `MQTT_PASSWORD` (also in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it when deployed |
 | every other user in `deploy/mosquitto/passwd` (devices `devpass`, `frigate-demo`) | public dev passwords: replace or remove them |
 | `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | public defaults; Postgres reads it only when its data is created, later change it with `ALTER ROLE` |
+| `MONITOR_TOKEN` (letters and digits, e.g. `openssl rand -hex 32`) | public default; VigiSift refuses it when deployed |
 | each Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`, `tls.enabled: true` | shown in the template; `FRIGATE_CA_FILE` for a private CA |
 
 Try it locally: `make certs`, `docker compose restart mosquitto`, then
@@ -88,12 +140,15 @@ SESSION_COOKIE_SECURE=true PUBLIC_ORIGIN=https://localhost:8443 FORWARDED_ALLOW_
 
 and open https://localhost:8443. For a real centre, put certificates from your own or a public CA
 in `deploy/certs/` (or let Caddy fetch one, see `deploy/caddy/Caddyfile`), publish 8883 to the
-sites and keep 1883 on localhost. Only the api reaches Postgres and Valkey. API docs are off unless
-`API_DOCS=true`.
+sites and keep 1883 on localhost. Only the api reaches Postgres and Valkey, and the backup job
+Postgres. API docs are off unless `API_DOCS=true`.
 
 ## Upgrading
 
 Stop the old api first: a changed schema gives up on a lock after 5 s and the start fails.
+
+A new Postgres major version needs the `backup` image's matching tag (`17-alpine-…`): pg_dump
+refuses a newer server.
 
 **From `qwen3-vl` to `qwen3.5:9b`.** Frigate's copied config keeps the old model. In
 `deploy/frigate/config/config.yml` set `model: qwen3.5:9b` and
