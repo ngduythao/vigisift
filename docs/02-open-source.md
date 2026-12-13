@@ -8,7 +8,7 @@ nothing free does. Checked 2026-10-22, updated since.
 | Area | Reused or built | Why |
 |---|---|---|
 | Detection, recording, clips, people counts | **Frigate** (MIT) | far better than anything we'd write |
-| Alert summaries and threat level | **Frigate** review summaries + Ollama (`qwen3.5:9b`) | up to 20 frames, per-camera prompt; VigiSift measures them |
+| Alert summaries and threat level | **Frigate** review summaries + Ollama (`qwen3.5:9b`) | 12 frames, per-camera prompt; VigiSift measures them |
 | Detection on a Mac | **apple-silicon-detector** (MIT), optional | same results, ~43% CPU instead of ~99% |
 | Live viewing | **Frigate** (go2rtc) | MediaMTX only plays sample video as fake cameras |
 | Box tracking over clips | **ByteTrack** + OC-SORT's re-finding (MIT), adapted | Frigate's norfair needs numpy < 2; ByteTrack's Kalman filter is deep_sort's (GPL-3.0), so filterpy's (MIT) steps replace it |

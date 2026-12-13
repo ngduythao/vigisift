@@ -19,7 +19,7 @@ with `qwen3.5:9b` and no paid service:
 | Normal clips falsely flagged | **3/30** |
 | Clips with an AI summary | 59/60, none timed out |
 | Summary delay after an alert closes | ~60 s (median) |
-| Throughput per vision-model machine | ~150 alerts/hour (from ~23 s per alert) |
+| Throughput per vision-model machine | ~150 alerts/hour (estimate from ~23 s per alert, not load-tested) |
 
 On the same clips `qwen3-vl:8b-instruct` flagged 13/30 and 1/30 with a ~100 s delay: the flag
 differences are within noise, the speed is not. The clips are staged and were reused across runs:
@@ -191,7 +191,7 @@ make up
 
 ## Not done yet
 
-- **~50 summaries per hour per vision-model machine.** Beyond that, alerts arrive without a summary
+- **~150 summaries per hour per vision-model machine (estimate).** Beyond that, alerts arrive without a summary
   or AI flag (hard 120 s VLM timeout, Ollama runs one at a time). Busier sites need a faster machine
   or Frigate zones (`review.alerts.required_zones`, example in the template).
 - Clips download whole before playing (Frigate's stream can't seek), so long reviews wait and use

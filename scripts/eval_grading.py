@@ -1,7 +1,7 @@
 """Measure only the VLM's LEVEL SCORING step, quickly, without Frigate.
 
 The whole-system eval (`eval_alerts.py`) takes an hour each run and mixes faults from
-every layer. This script sends Ollama exactly what Frigate 0.18.2 sends per review:
+every layer. This script sends Ollama exactly what Frigate 0.18.4 sends per review:
 the same prompt (`evals/frigate-review-prompt.txt`), 12 frames spread evenly over the clip
 at 480 height, the same model, JSON schema and parameters. One request per clip; a set of 40
 clips takes about 15 minutes with Qwen3.5 9B.

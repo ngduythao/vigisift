@@ -65,9 +65,9 @@ genai:
   # host.docker.internal. Pull the model first: `ollama pull qwen3.5:9b` (7.6 GB).
   # Offline on 60 theft and 60 normal clips, Qwen3.5 9B at 12 frames caught 37 thefts with 3 false
   # alarms in ~21 s per review; `qwen3-vl:8b-instruct` caught 21 with 2 in ~62 s (docs/03-eval.md
-  # run 18). Through Frigate the two flag alike, and Qwen3.5 is ~3× faster (run 19). A 24 GB
-  # machine can't hold a larger one. A model must answer with `think: false`: Ollama's
-  # `qwen3-vl:4b` tag is a Thinking build that ignores it and times out (runs 1–2).
+  # run 18), ~3× faster per review. Through Frigate their flags are within noise of each other
+  # (run 19). A 24 GB machine can't hold a larger one. A model must answer with `think: false`:
+  # Ollama's `qwen3-vl:4b` tag is a Thinking build that ignores it and times out (run 1).
   #
   # Two different num_ctx numbers, on purpose:
   # - provider_options.options.num_ctx is ONLY for Frigate to compute the frame count:
@@ -95,7 +95,7 @@ genai:
       - descriptions
     provider_options:
       # Release the model from memory after 10 minutes unused: the dev build runs on a daily-use
-      # machine and shouldn't hold 8.4 GB forever. The first call after that takes ~1 minute longer
+      # machine and shouldn't hold 8.3 GB forever. The first call after that takes ~1 minute longer
       # to reload. On a machine dedicated to the VLM, set -1 (keep forever).
       keep_alive: 10m
       options:
@@ -192,7 +192,7 @@ cameras:
       height: 404
       fps: 5
     # Raise alerts only for people standing where the products are, so passers-by don't use
-    # the VLM's ~50 summaries per hour. Draw the zone on each real camera (Frigate UI, Settings,
+    # the VLM's ~150 summaries per hour. Draw the zone on each real camera (Frigate UI, Settings,
     # Masks / Zones); a person counts by where their feet are. On this sample video it changed
     # nothing, someone is always near the shelves (docs/03-eval.md run 17), so it stays off here.
     # zones:

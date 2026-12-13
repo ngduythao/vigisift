@@ -119,15 +119,15 @@ zone changed nothing on the sample video, where someone always stands in it.
 
 **18.** Each model also ran its own rule check. At 8 frames Qwen3.5 9B caught 18 thefts the 8B
 missed and missed 5 it caught (sign test p ≈ 0.01). Its 5 false alarms against 2 are within
-noise. It is ~3.5× faster: about half the image tokens. 12 frames, picked on dev (14/20, 0/20),
+noise. It is ~3× faster: under a third of the image tokens (~300 vs ~1,050 per frame). 12 frames, picked on dev (14/20, 0/20),
 held up on the test sets. Molmo 3 8B flagged nothing (0/20 on test3). Rerun on the same Ollama
 (0.40.21), the 8B scored 6/20 on test3 (7/20 in run 12).
 
 **19.** On run 13's clips Qwen3.5 caught 6 thefts the 8B missed and missed 3 it caught; it raised 3
-false alarms against 1, all at level 1 from Frigate's own score (someone walking off holding a
-product, or putting an item from a backpack on the table). Neither difference is significant
+false alarms against 1, all at level 1 from Frigate's own score (someone picking up a product and
+walking off or looking around with it, or putting an item from a backpack on the table). Neither difference is significant
 (p ≈ 0.5); the offline gain in run 18 was larger. Speed is the clear gain: summaries arrive ~60 s
 after a review closes instead of ~100 s.
 
-**Next:** real footage recorded with consent; on staged clips prompts, rules and the model have
-stopped being useful levers.
+**Next:** real footage recorded with consent; on staged clips prompts and rules have stopped
+being useful levers.

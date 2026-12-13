@@ -19,7 +19,7 @@ Besides the README's Responsible use and Design decisions:
 | 0. Valkey instead of Redis | done |
 | A. Frigate in the stack: fake camera, per-site MQTT users, summaries, merge, catch-up | done |
 | B. Per-camera rules pushed to Frigate, re-pushed on drift | done; zones and `loitering_time` wait for a real camera |
-| C. Whole-system eval on labelled clips | done; `qwen3.5:9b` since eval run 19: as accurate as `qwen3-vl` through Frigate, ~3× faster |
+| C. Whole-system eval on labelled clips | done; `qwen3.5:9b` since eval run 19: flags within noise of `qwen3-vl` through Frigate, ~3× faster per review |
 | D. Operator console: queue, verdicts, metrics, clips, boxes | done; grouping repeat alerts into incidents is open |
 | E. Store numbers | not started |
 | F. Behaviour signals before the VLM | not started |
