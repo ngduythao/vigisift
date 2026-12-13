@@ -4,7 +4,7 @@
     VIGISIFT_USER=... VIGISIFT_PASSWORD=... uv run python scripts/demo_site.py capture
     # 2. Optionally drop alerts you don't want to show, by review id
     uv run python scripts/demo_site.py drop 1793937504.946921-i8b7rc
-    # 3. Work out the boxes drawn over each clip (README, "Boxes over clips")
+    # 3. Work out the boxes drawn over each clip (docs/04-deploy.md, "Boxes over clips")
     uv run python scripts/demo_site.py boxes deploy/frigate/config/model_cache/yolov9-t-320.onnx
     # 4. Build the site (index.html, demo.js, fonts, data, clips) into samples/demo/site
     uv run python scripts/demo_site.py build

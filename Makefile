@@ -45,7 +45,7 @@ frigate-config:
 certs:
 	sh scripts/make_certs.sh
 
-# Person detection on the Mac's Neural Engine, outside Docker (README). Listens only on
+# Person detection on the Mac's Neural Engine, outside Docker (docs/04-deploy.md). Listens only on
 # 127.0.0.1: the socket has no authentication, and Frigate in Docker still reaches it through
 # host.docker.internal.
 DETECTOR_DIR ?= ../apple-silicon-detector

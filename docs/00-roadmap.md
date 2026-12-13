@@ -53,7 +53,7 @@ without consent; Kubernetes; training before prompts are shown not to be enough.
 | A | Frigate, fake camera, Ollama; order-independent merge (24 and 120 orders tested); catch-up; per-site ACL | real Frigate alert end to end |
 | A+ | `ollama` provider (sends `think: false`); split `num_ctx` | summaries ~60 s instead of timing out |
 | B–D | camera rules, sign-in, review queue, metrics, label export, 40-clip eval | rules pushed to a real Frigate and re-pushed after drift |
-| C+ – C13 | eval runs 2–17: model, rule check, detection fix, frames, rules, bags, zones | see [03-eval.md](03-eval.md); current setup from run 13 |
+| C+ – C15 | eval runs 2–19: model, rule check, detection fix, frames, rules, bags, zones, `qwen3.5:9b` | see [03-eval.md](03-eval.md); current setup from run 19 |
 | D+ – D+++ | console redesign; clips in the page; alert detail layout | checked at 1600, 1280 and 375 px wide |
 | R1–R2 | one alert definition (generated level, `alert_list` view); every write through `alert_writer` | |
 | P1 | data retention (90 / 365 days) | |

@@ -5,7 +5,7 @@
 # working) and renews the server certificates.
 #
 # A real deployment uses certificates from its own CA or a public one: put them in the same
-# file names, or point the settings at them (README, "Production").
+# file names, or point the settings at them (docs/04-deploy.md, "Production").
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

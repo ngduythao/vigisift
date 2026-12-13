@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     ollama_model: str = DEFAULT_VLM_MODEL
 
     # Boxes drawn over alert clips (infra/vision/yolo.py), from the YOLOv9-t ONNX file Frigate's
-    # detector can use too (README, "Boxes over clips"). Unset, clips play without boxes.
+    # detector can use too (docs/04-deploy.md, "Boxes over clips"). Unset, clips play without boxes.
     box_model_path: str | None = None
     # Frames analysed per second of clip: 10 keeps a walking person's box on them.
     box_fps: float = Field(default=10, gt=0, le=30)
@@ -172,8 +172,8 @@ class Settings(BaseSettings):
         if self.mqtt_password == DEV_MQTT_PASSWORD and self.looks_deployed():
             raise ValueError(
                 "MQTT_PASSWORD is the development password from deploy/mosquitto/passwd: set a "
-                "new one in that file and here before running beyond this machine (README, "
-                '"Production")'
+                "new one in that file and here before running beyond this machine "
+                '(docs/04-deploy.md, "Production")'
             )
         return self
 
