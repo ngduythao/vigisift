@@ -104,7 +104,7 @@ services:
   api:
     build: .
     restart: unless-stopped
-    networks: [backend, broker, edge]
+    networks: [backend, broker, edge, monitor]
     depends_on:
       postgres:
         condition: service_healthy
@@ -141,6 +141,8 @@ services:
       FRIGATE_CA_FILE: ${FRIGATE_CA_FILE:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-}
       REVIEWED_RETENTION_DAYS: ${REVIEWED_RETENTION_DAYS:-}
+      # For Gatus below. The default is public: set your own beyond a laptop.
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-vigisift-dev-monitor}
       # Boxes over clips: BOX_MODEL_PATH=/models/yolov9-t-320.onnx
       # (docs/04-deploy.md, "Boxes over clips").
       BOX_MODEL_PATH: ${BOX_MODEL_PATH:-}
@@ -190,6 +192,57 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
+  # Daily pg_dump with rotation: 7 daily, 4 weekly, 6 monthly (docs/04-deploy.md, "Backups").
+  # Each run reports to Gatus, which alerts when a day passes without a good one.
+  backup:
+    image: prodrigestivill/postgres-backup-local:16-alpine-8cdc61e
+    restart: unless-stopped
+    networks: [backend, monitor]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gatus:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: vigisift
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      SCHEDULE: "@daily"
+      BACKUP_ON_START: "TRUE"
+      TZ: ${TZ:-UTC}
+      WEBHOOK_POST_BACKUP_URL: http://gatus:8080/api/v1/endpoints/vigisift_backup/external?success=true
+      WEBHOOK_ERROR_URL: http://gatus:8080/api/v1/endpoints/vigisift_backup/external?success=false&error=backup-failed
+      WEBHOOK_EXTRA_ARGS: --oauth2-bearer ${MONITOR_TOKEN:-vigisift-dev-monitor} --retry-connrefused
+    volumes:
+      - postgres-backups:/backups
+    healthcheck:
+      # The image checks every 5 minutes, which would hold `make demo` (--wait) that long.
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/"]
+      interval: 5m
+      timeout: 3s
+      start_period: 1m
+      start_interval: 2s
+
+  # Health checks and alerts (deploy/gatus/config.yaml): status page on 127.0.0.1:8090,
+  # Telegram once TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
+  gatus:
+    image: twinproduction/gatus:v5.38.0
+    restart: unless-stopped
+    networks: [monitor]
+    environment:
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-vigisift-dev-monitor}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    extra_hosts:
+      # To check Ollama on the host, as the api reaches it.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deploy/gatus/config.yaml:/config/config.yaml:ro
+      - gatus-data:/data
+    ports:
+      - "127.0.0.1:8090:8080"
+
   # HTTPS in front of the console: docs/04-deploy.md, "Production". FORWARDED_ALLOW_IPS='*' there
   # is for the local recipe only: Frigate and Mosquitto share a network with the api too, so for
   # real use list Caddy's address instead.
@@ -211,8 +264,12 @@ networks:
   broker:
   media:
   edge:
+  # The api, the backup job and Gatus.
+  monitor:
 
 volumes:
   postgres-data:
   mosquitto-data:
   frigate-media:
+  postgres-backups:
+  gatus-data:

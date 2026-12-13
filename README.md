@@ -55,6 +55,7 @@ flowchart LR
 | Eval | labelled clips through a fake camera into real Frigate, scored per layer (`scripts/eval_alerts.py`) |
 | Devices | telemetry, commands with ack and timeout, presence |
 | Assistant | tool loop on Ollama or Claude (daily token budget for Claude); the same tools read-only over MCP |
+| Operations | daily Postgres backups; Gatus checks the api, sites, AI summaries, Ollama and backups, with Telegram alerts |
 
 ## Run
 
@@ -71,14 +72,14 @@ make run       # http://127.0.0.1:8000
 make check     # ruff, mypy, pytest
 ```
 
-Everything in containers, with one Frigate site and a fake camera (downloads: Frigate ~1.5 GB,
-the model ~7.6 GB):
+Everything in containers, with one Frigate site, a fake camera, backups and monitoring (downloads:
+Frigate ~1.5 GB, the model ~7.6 GB, backup and Gatus ~150 MB):
 
 ```bash
 scripts/fetch_samples.sh
 ollama serve &
 ollama pull qwen3.5:9b
-make demo      # http://127.0.0.1:8000, Frigate at :8971
+make demo      # http://127.0.0.1:8000, Frigate at :8971, status at :8090
 ```
 
 `make seed` and `make demo` print a random `admin` password once; add operators or reset a password
@@ -87,7 +88,8 @@ password is in `docker compose logs frigate`. The fake camera loops with a 60 s 
 with a summary about every 2 minutes.
 
 Frigate config, options (detector on Apple Silicon, boxes over clips, more sites, assistant,
-devices), data retention, production and upgrades: [docs/04-deploy.md](docs/04-deploy.md).
+devices), data retention, backups, monitoring, production and upgrades:
+[docs/04-deploy.md](docs/04-deploy.md).
 
 ## Responsible use
 

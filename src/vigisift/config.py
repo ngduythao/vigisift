@@ -14,6 +14,10 @@ DEFAULT_VLM_MODEL = "qwen3.5:9b"
 # the broker listens on 127.0.0.1 only; anywhere real it lets anyone command every device.
 DEV_MQTT_PASSWORD = "vigisift"
 
+# compose.yml's default MONITOR_TOKEN, for the monitor (deploy/gatus) on a laptop. Anywhere real
+# it would let anyone read which sites are offline.
+DEV_MONITOR_TOKEN = "vigisift-dev-monitor"
+
 # Variables in `.env` that compose reads, or uvicorn, and VigiSift doesn't.
 _COMPOSE_ONLY = {
     "postgres_password",
@@ -21,6 +25,8 @@ _COMPOSE_ONLY = {
     "frigate_mqtt_password",
     "forwarded_allow_ips",
     "tz",
+    "telegram_bot_token",
+    "telegram_chat_id",
 }
 
 # Names that stay on the machine or the local network (mDNS, home routers, Docker, Tailscale).
@@ -106,6 +112,10 @@ class Settings(BaseSettings):
     rule_check_interval_sec: float = Field(default=5, gt=0)
     rule_check_timeout_sec: float = Field(default=60, gt=0)
 
+    # Bearer token for GET /healthz/pipeline, which a monitor polls (deploy/gatus). Unset, that
+    # route answers 404.
+    monitor_token: SecretStr | None = None
+
     # Reconcile with each site's Frigate API, to recover reviews MQTT missed.
     frigate_reconcile_interval_sec: float = Field(default=300, ge=10)
     # Read back this much before the reconciled mark: a review that ended or got its
@@ -174,6 +184,16 @@ class Settings(BaseSettings):
                 "MQTT_PASSWORD is the development password from deploy/mosquitto/passwd: set a "
                 "new one in that file and here before running beyond this machine "
                 '(docs/04-deploy.md, "Production")'
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _no_dev_monitor_token_in_a_real_deployment(self) -> Settings:
+        token = self.monitor_token
+        if token and token.get_secret_value() == DEV_MONITOR_TOKEN and self.looks_deployed():
+            raise ValueError(
+                "MONITOR_TOKEN is the development default from compose.yml: set a long random "
+                'one before running beyond this machine (docs/04-deploy.md, "Production")'
             )
         return self
 

@@ -1,0 +1,71 @@
+# Gatus watches the stack and sends alerts (docs/04-deploy.md, "Monitoring"). It runs on the same
+# machine, so it can't report that machine down: point an outside check at it for that.
+ui:
+  title: VigiSift status
+  header: VigiSift
+
+storage:
+  type: sqlite
+  path: /data/data.db
+
+alerting:
+  telegram:
+    token: "${TELEGRAM_BOT_TOKEN}"
+    id: "${TELEGRAM_CHAT_ID}"
+    default-alert:
+      # 3 failed checks a minute apart before alerting, so a restart doesn't page anyone.
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
+
+endpoints:
+  - name: api
+    group: vigisift
+    url: http://api:8000/healthz
+    interval: 1m
+    conditions:
+      # 503 while MQTT or Valkey is down.
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram
+
+  - name: pipeline
+    group: vigisift
+    url: http://api:8000/healthz/pipeline
+    interval: 1m
+    headers:
+      Authorization: "Bearer ${MONITOR_TOKEN}"
+    conditions:
+      # 503 while the database is down.
+      - "[STATUS] == 200"
+      # A site's Frigate API unread for 15 minutes: Frigate down, network or credentials.
+      - "len([BODY].stale_sites) == 0"
+      # Most alerts of the last hour without an AI summary: the vision model is down or
+      # overloaded.
+      - "[BODY].summaries.ok == true"
+    alerts:
+      - type: telegram
+
+  # Ollama on this machine. Sites with their own vision model show up in `summaries` above.
+  - name: ollama
+    group: vigisift
+    url: http://host.docker.internal:11434/api/version
+    interval: 1m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: telegram
+
+# The backup service pushes each run's result here (compose.yml, `backup`).
+external-endpoints:
+  - name: backup
+    group: vigisift
+    token: "${MONITOR_TOKEN}"
+    heartbeat:
+      # Backups run daily: alert when a day and an hour pass without a good one.
+      interval: 25h
+    alerts:
+      # One failed run or one missed day is enough.
+      - type: telegram
+        failure-threshold: 1
+        success-threshold: 1

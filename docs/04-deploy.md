@@ -63,6 +63,48 @@ Daily, alerts nobody judged, LLM calls, telemetry and finished commands go after
 (90); judged alerts after `REVIEWED_RETENTION_DAYS` (365). Frigate deletes alert clips after 7
 days, so older alerts keep their text only.
 
+## Backups
+
+The `backup` service ([postgres-backup-local](https://github.com/prodrigestivill/docker-postgres-backup-local))
+dumps the database at start and daily at midnight (`TZ`), keeping 7 daily, 4 weekly and 6 monthly
+dumps in the `postgres-backups` volume. That volume is on the same disk as the database: copy the
+dumps off the machine, for example daily:
+
+```bash
+docker compose cp -L backup:/backups/daily/vigisift-latest.sql.gz ./vigisift-$(date +%F).sql.gz
+```
+
+Restore into an empty database:
+
+```bash
+docker compose stop api
+docker compose exec postgres dropdb -U postgres vigisift
+docker compose exec postgres createdb -U postgres vigisift
+gunzip -c vigisift-YYYY-MM-DD.sql.gz | docker compose exec -T postgres psql -q -U postgres -d vigisift
+docker compose start api
+```
+
+## Monitoring
+
+[Gatus](https://github.com/TwiN/gatus) checks every minute and shows a status page at
+http://127.0.0.1:8090 (`deploy/gatus/config.yaml`):
+
+| Check | Fails when |
+|---|---|
+| `api` | MQTT or Valkey is down (`/healthz`) |
+| `pipeline` | the database is down, a site's Frigate API went unread for 15 minutes, or most alerts of the last hour have no AI summary (`/healthz/pipeline`) |
+| `ollama` | Ollama on this machine doesn't answer |
+| `backup` | a backup failed, or none succeeded in 25 hours |
+
+Alerts go to Telegram after 3 failed checks in a row, and again once resolved: create a bot with
+`@BotFather`, send it a message, read the chat id from
+`https://api.telegram.org/bot<token>/getUpdates`, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
+in `.env`, then `docker compose up -d gatus`. Gatus can also send email, Slack, ntfy and more.
+
+`/healthz/pipeline` needs `Authorization: Bearer <MONITOR_TOKEN>`: it tells which sites are blind.
+Gatus runs on the same machine, so it can't report that machine down; an outside uptime check on
+the console covers that.
+
 ## Production
 
 Behind a TLS reverse proxy, set:
@@ -76,6 +118,7 @@ Behind a TLS reverse proxy, set:
 | new `MQTT_PASSWORD` (also in `deploy/mosquitto/passwd`) | the committed one is public; VigiSift refuses it when deployed |
 | every other user in `deploy/mosquitto/passwd` (devices `devpass`, `frigate-demo`) | public dev passwords: replace or remove them |
 | `POSTGRES_PASSWORD`, `VALKEY_PASSWORD` (letters and digits) | public defaults; Postgres reads it only when its data is created, later change it with `ALTER ROLE` |
+| `MONITOR_TOKEN` (long, random) | public default; VigiSift refuses it when deployed |
 | each Frigate: `mqtt.port: 8883`, `mqtt.tls_ca_certs`, `tls.enabled: true` | shown in the template; `FRIGATE_CA_FILE` for a private CA |
 
 Try it locally: `make certs`, `docker compose restart mosquitto`, then
