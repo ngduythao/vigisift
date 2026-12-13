@@ -55,9 +55,9 @@ before sending a summary, so those times are flagged approximate.
 
 **Merge, don't order.** Reports arrive out of order or twice, so every merge is commutative and
 idempotent: severity only rises, labels union, exact times beat approximate ones (the end has its
-own flag), a summary travels whole. A test runs all 24 orders. A new review arriving three times at
-once is inserted with `ON CONFLICT DO NOTHING`, since `FOR UPDATE` can't lock a row that doesn't
-exist yet.
+own flag), a summary travels whole. Tests run all 24 orders of the four message kinds and all
+120 of a real review's five messages. A new review arriving three times at once is inserted with
+`ON CONFLICT DO NOTHING`, since `FOR UPDATE` can't lock a row that doesn't exist yet.
 
 **One definition of an alert.** The effective level (the higher of Frigate's and the rule check's)
 is a generated column, and the `alert_list` view is what every screen reads. Schema changes run

@@ -31,7 +31,8 @@ The detector's socket has no authentication, so it listens on 127.0.0.1 only.
 ### Boxes over clips
 
 Set `BOX_MODEL_PATH=/models/yolov9-t-320.onnx` under compose (outside Docker, the host path as in
-`.env.example`) and restart the api. The model is the one exported above.
+`.env.example`) and recreate the api (`docker compose up -d api`; under `make run`, restart it).
+Export the model as in step 2 above; the detector itself isn't needed.
 
 VigiSift runs YOLOv9-t at 10 frames/s when an alert is first opened (~1.3 s per 17 s of clip) and
 caches the boxes 7 days. It is a second pass, so boxes can differ a little from what Frigate saw.
@@ -96,8 +97,10 @@ Stop the old api first: a changed schema gives up on a lock after 5 s and the st
 
 **From `qwen3-vl` to `qwen3.5:9b`.** Frigate's copied config keeps the old model. In
 `deploy/frigate/config/config.yml` set `model: qwen3.5:9b` and
-`provider_options.options.num_ctx: 7100`, as in the template. In `.env` set `OLLAMA_MODEL` and
-`RULE_CHECK_MODEL` to `qwen3.5:9b`. Run `ollama pull qwen3.5:9b` and restart Frigate and the api.
+`provider_options.options.num_ctx: 7100` (8100 for 16:9 cameras, see the template's comment). In
+`.env` set `OLLAMA_MODEL` and `RULE_CHECK_MODEL` to `qwen3.5:9b`. Run `ollama pull qwen3.5:9b`,
+`docker compose restart frigate` and `docker compose up -d api` (under `make run`, restart it).
+`ollama rm qwen3-vl:8b-instruct` frees ~6 GB.
 
 **From before the named `postgres-data` volume.** Copy the old data once, or the next `up` starts
 empty:

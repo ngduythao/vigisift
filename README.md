@@ -19,7 +19,7 @@ with `qwen3.5:9b` and no paid service:
 | Normal clips falsely flagged | **3/30** |
 | Clips with an AI summary | 59/60, none timed out |
 | Summary delay after an alert closes | ~60 s (median) |
-| Throughput per vision-model machine | ~150 alerts/hour (estimate from ~23 s per alert, not load-tested) |
+| Throughput per vision-model machine | ~150 alerts/hour (estimate from ~22 s per alert, not load-tested) |
 
 On the same clips `qwen3-vl:8b-instruct` flagged 13/30 and 1/30 with a ~100 s delay: the flag
 differences are within noise, the speed is not. The clips are staged and were reused across runs:
@@ -48,7 +48,7 @@ flowchart LR
 
 | Area | What it does |
 |---|---|
-| Console | queue (most suspicious first), clips with detector boxes, verdicts, live updates, AI-vs-operator metrics |
+| Console | queue (most suspicious first), clips with detector boxes (optional), verdicts, live updates, AI-vs-operator metrics |
 | Camera rules | normal / suspicious / critical activity per camera, pushed to Frigate and re-pushed after drift |
 | Rule check | the model picks which of the camera's own indicators a summary matches; that can raise the level |
 | Alerts | Frigate's review messages merged into one row per review; a 5-minute catch-up reads back what MQTT missed |
@@ -86,8 +86,8 @@ with `uv run python scripts/create_operator.py <username> "<name>" [--admin]`. F
 password is in `docker compose logs frigate`. The fake camera loops with a 60 s gap: expect an alert
 with a summary about every 2 minutes.
 
-Options (detector on Apple Silicon, boxes over clips, more sites, assistant, devices), data
-retention, production and upgrades: [docs/04-deploy.md](docs/04-deploy.md).
+Frigate config, options (detector on Apple Silicon, boxes over clips, more sites, assistant,
+devices), data retention, production and upgrades: [docs/04-deploy.md](docs/04-deploy.md).
 
 ## Responsible use
 
@@ -117,11 +117,13 @@ retention, production and upgrades: [docs/04-deploy.md](docs/04-deploy.md).
 - **Business logic stays out of adapters.** Features use `ports/`; tests swap in fakes and still
   run against real Postgres, Valkey and Mosquitto.
 
+Where each lives in the code: [docs/01-source-guide.md](docs/01-source-guide.md).
+
 ## Not done yet
 
 - **Throughput.** Beyond the rate in the table above, alerts arrive without a summary or AI flag
   (hard 120 s VLM timeout, Ollama runs one at a time). Busier sites need a faster machine or
-  Frigate zones (`review.alerts.required_zones`, example in the template).
+  Frigate zones (`review.alerts.required_zones`, example in `deploy/frigate/config.template.yml`).
 - Clips download whole before playing (Frigate's stream can't seek), so long reviews wait and use
   memory; not tried in Safari.
 - A slow WebSocket client silently loses events (bounded queue, no backpressure).
@@ -130,7 +132,7 @@ retention, production and upgrades: [docs/04-deploy.md](docs/04-deploy.md).
 - No single sign-on; operators have local accounts.
 
 Plan and history: [docs/00-roadmap.md](docs/00-roadmap.md). Code tour and layout:
-[docs/01-source-guide.md](docs/01-source-guide.md). Deploy: [docs/04-deploy.md](docs/04-deploy.md).
+[docs/01-source-guide.md](docs/01-source-guide.md).
 
 ## Credits
 

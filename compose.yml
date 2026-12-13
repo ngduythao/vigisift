@@ -190,11 +190,9 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
-  # HTTPS in front of the console: `make certs`, then
-  # `SESSION_COOKIE_SECURE=true PUBLIC_ORIGIN=https://localhost:8443 FORWARDED_ALLOW_IPS='*' \
-  #   docker compose --profile tls up -d` and open https://localhost:8443. '*' is for this dev
-  # recipe only: Frigate and Mosquitto share a network with the api too, so for real use list
-  # Caddy's address instead.
+  # HTTPS in front of the console: docs/04-deploy.md, "Production". FORWARDED_ALLOW_IPS='*' there
+  # is for the local recipe only: Frigate and Mosquitto share a network with the api too, so for
+  # real use list Caddy's address instead.
   caddy:
     image: caddy:2.11.9-alpine
     profiles: [tls]

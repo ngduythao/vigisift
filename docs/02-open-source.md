@@ -39,7 +39,7 @@ Recorded next to the settings in `deploy/frigate/config.template.yml`:
   `runtime_options.options.num_ctx` (16384). Qwen3.5 spends ~300 tokens on a 480-high 4:3 frame.
 - The VLM call has a hard 120 s timeout. Use the `ollama` provider (it sends `think: false`) and a model
   that obeys it: Ollama's `qwen3-vl:4b` is a Thinking build that doesn't. With Qwen3.5 and 12
-  frames a review takes ~23 s.
+  frames a summary takes ~20 s.
 - The `genai` message widens review times by 10% of the duration (≤ 5 s each end), and Frigate
   stores the widened times.
 - Rules change live: `PUT /api/config/set` with `update_topic: config/cameras/<cam>/review`
