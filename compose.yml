@@ -5,7 +5,7 @@
 # Passwords: the defaults are public development values. For anything but a laptop set
 # POSTGRES_PASSWORD (before the first `up`: Postgres reads it only when it creates its data;
 # afterwards change it with ALTER ROLE) and VALKEY_PASSWORD, letters and digits only since
-# they go into URLs. README, "Production".
+# they go into URLs. docs/04-deploy.md, "Production".
 services:
   postgres:
     image: postgres:16.16-alpine
@@ -125,7 +125,7 @@ services:
       # Ollama runs on the host (the Mac's GPU), the same way Frigate calls it.
       OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
       # Dev over http://127.0.0.1. Behind HTTPS (the `tls` profile below, or your own proxy) set
-      # SESSION_COOKIE_SECURE=true, PUBLIC_ORIGIN and FORWARDED_ALLOW_IPS (see README).
+      # SESSION_COOKIE_SECURE=true, PUBLIC_ORIGIN and FORWARDED_ALLOW_IPS (see docs/04-deploy.md).
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
@@ -136,12 +136,13 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-}
       RULE_CHECK_MODEL: ${RULE_CHECK_MODEL:-}
-      # JSON by site id (README, "Another site").
+      # JSON by site id (docs/04-deploy.md, "Another site").
       FRIGATE_CREDENTIALS: ${FRIGATE_CREDENTIALS:-}
       FRIGATE_CA_FILE: ${FRIGATE_CA_FILE:-}
       RETENTION_DAYS: ${RETENTION_DAYS:-}
       REVIEWED_RETENTION_DAYS: ${REVIEWED_RETENTION_DAYS:-}
-      # Boxes over clips: BOX_MODEL_PATH=/models/yolov9-t-320.onnx (README, "Boxes over clips").
+      # Boxes over clips: BOX_MODEL_PATH=/models/yolov9-t-320.onnx
+      # (docs/04-deploy.md, "Boxes over clips").
       BOX_MODEL_PATH: ${BOX_MODEL_PATH:-}
       BOX_MAX_CLIP_MB: ${BOX_MAX_CLIP_MB:-}
       # The rest, so any setting can be set for the container too (empty = default).

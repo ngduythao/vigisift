@@ -76,7 +76,7 @@ def test_the_dev_mqtt_password_is_refused_in_a_real_deployment(
     [
         ("127.0.0.1", None),
         ("mosquitto", None),
-        # The README's dev TLS recipe.
+        # The dev TLS recipe in docs/04-deploy.md.
         ("mosquitto", "https://localhost:8443"),
         ("host.docker.internal", None),
         ("0:0:0:0:0:0:0:1", None),

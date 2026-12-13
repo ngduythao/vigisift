@@ -114,7 +114,9 @@ def test_something_that_is_not_a_video_says_so() -> None:
         list(frames(b"not a video", step=0.1, size=320))
 
 
-@pytest.mark.skipif(not MODEL.exists(), reason="the YOLOv9-t model isn't committed (README)")
+@pytest.mark.skipif(
+    not MODEL.exists(), reason="the YOLOv9-t model isn't committed (docs/04-deploy.md)"
+)
 def test_the_real_model_runs_over_a_clip() -> None:
     clip = YoloClipBoxer(Path(MODEL)).boxes_sync(_clip(seconds=1))
 
