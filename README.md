@@ -3,7 +3,7 @@
 **AI sifts the alerts, people decide.** A self-hosted console for CCTV operators who watch many
 sites, built on [Frigate](https://github.com/blakeblackshear/frigate).
 
-**[Try the live demo](https://vigisift-demo.vercel.app)**: the real console on 4 recorded alerts.
+**[Try the live demo](https://vigisift-demo.vercel.app)**: the real console on 6 recorded alerts, 3 of them caught thefts.
 Judge with `1` `2` `3`, move with `J` `K`, play with `Space`.
 
 ![The VigiSift console: the alert queue, then the selected alert's clip, AI summary and verdict buttons, with the AI's scene description and observations beside them](docs/images/console.png)
@@ -11,18 +11,19 @@ Judge with `1` `2` `3`, move with `J` `K`, play with `Space`.
 ## Where it stands
 
 Measured end to end (fake camera → Frigate → local vision model → VigiSift) on an M4 Pro, 24 GB,
-with `qwen3-vl:8b-instruct` and no paid service:
+with `qwen3.5:9b` and no paid service:
 
 | | Result |
 |---|---|
-| Staged theft clips flagged | **13/30 (43%)** |
-| Normal clips falsely flagged | **1/30** |
+| Staged theft clips flagged | **16/30 (53%)** |
+| Normal clips falsely flagged | **3/30** |
 | Clips with an AI summary | 59/60, none timed out |
-| Summary delay after an alert closes | ~100 s (median) |
-| Throughput per vision-model machine | ~50 alerts/hour |
+| Summary delay after an alert closes | ~60 s (median) |
+| Throughput per vision-model machine | ~150 alerts/hour (estimate from ~23 s per alert, not load-tested) |
 
-The clips are staged and were reused across runs: the numbers compare configurations, they don't
-predict a real store. The flag only orders the queue; every alert with a person reaches an
+On the same clips `qwen3-vl:8b-instruct` flagged 13/30 and 1/30 with a ~100 s delay: the flag
+differences are within noise, the speed is not. The clips are staged and were reused across runs:
+the numbers compare configurations, they don't predict a real store. The flag only orders the queue; every alert with a person reaches an
 operator. Full record: [docs/03-eval.md](docs/03-eval.md).
 
 ## How it works
@@ -33,7 +34,7 @@ gathers them across sites for operators to judge. Everything runs locally; Claud
 ```mermaid
 flowchart LR
     cam[Cameras RTSP] --> frigate[Frigate per site]
-    frigate -->|summaries| vlm[Ollama qwen3-vl]
+    frigate -->|summaries| vlm[Ollama qwen3.5]
     frigate -->|"frigate/SITE/reviews, QoS1"| mqtt[Mosquitto]
     frigate -.->|"GET /api/review (catch-up)"| api
     dev[Devices] -->|MQTT QoS1, LWT| mqtt
@@ -71,12 +72,12 @@ make check     # ruff, mypy, pytest
 ```
 
 Everything in containers, with one Frigate site and a fake camera (downloads: Frigate ~1.5 GB,
-the model ~6.2 GB):
+the model ~7.6 GB):
 
 ```bash
 scripts/fetch_samples.sh
 ollama serve &
-ollama pull qwen3-vl:8b-instruct
+ollama pull qwen3.5:9b
 make demo      # http://127.0.0.1:8000, Frigate at :8971
 ```
 
@@ -190,7 +191,7 @@ make up
 
 ## Not done yet
 
-- **~50 summaries per hour per vision-model machine.** Beyond that, alerts arrive without a summary
+- **~150 summaries per hour per vision-model machine (estimate).** Beyond that, alerts arrive without a summary
   or AI flag (hard 120 s VLM timeout, Ollama runs one at a time). Busier sites need a faster machine
   or Frigate zones (`review.alerts.required_zones`, example in the template).
 - Clips download whole before playing (Frigate's stream can't seek), so long reviews wait and use

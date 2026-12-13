@@ -11,7 +11,9 @@ CC BY 4.0: actors in a staged store, one camera over a counter. Sets of 40 clips
 normal) with no overlap, listed with sha256 in `evals/shoplifting/` (videos not committed):
 **dev** (seed 7, for fixing), **test** (8), **test2** (9), **test3** (10), **test4** (11, 10 + 10).
 Every set has now been used, so later numbers compare configurations only. Rules for the eval
-camera: `evals/shoplifting/rules.json`. Staged clips: real stores will score lower.
+camera: `evals/shoplifting/rules.json`. Staged clips: real stores will score lower. Mendeley no
+longer serves the files; the same clips (sha256 checked) are on Hugging Face as
+`menezes-luis/tcc-shoplifting`.
 
 ## How to run
 
@@ -31,7 +33,7 @@ Frigate; `score` reads alerts through the VigiSift API, like an operator, warns 
 into the next clip, and writes per-clip results to `evals/results/` (not in git).
 
 `scripts/eval_grading.py` measures only the look-and-score step offline: it sends Ollama what
-Frigate sends (prompt, 8 frames, schema) and runs the rule check. Its frames cover the whole clip,
+Frigate sends (prompt, 12 frames, schema) and runs the rule check. Its frames cover the whole clip,
 so it is the ceiling with perfect detection. `--replay` reruns only the rule check on saved
 descriptions, in minutes.
 
@@ -65,9 +67,12 @@ descriptions, in minutes.
 | 15 | tracking bags | test3 + test4 | 16/30 | 2/30 | within noise; not adopted |
 | 16 | "needs a look" choice (replay) | dev, test3 | unchanged | unchanged | never picked |
 | 17 | 6 frames; before/after question; zones | test3; dev, test3; store sample | 5/20; unchanged | 1/20 | none adopted |
+| 18 | `qwen3.5:9b`, 8 and 12 frames (offline) | test + test2 + test3 | 8B 21/60; Qwen3.5 34/60 (8 fr), 37/60 (12 fr) | 2/60; 5/60; 3/60 | ~62 s vs ~18 s and ~21 s per review |
+| 19 | **`qwen3.5:9b`, 12 frames, through Frigate** | test3 + test4 | **16/30** | **3/30** | 59/60 summarised, 0 timeouts, ~60 s delay |
 
-Current setup (run 13): `qwen3-vl:8b-instruct`, 8 frames, temperature 0, rules v2, rule check.
-On an M4 Pro (24 GB) a review takes ~65 s, so one machine summarises ~50 alerts an hour.
+Current setup (run 19): `qwen3.5:9b`, 12 frames, temperature 0, rules v2, rule check. On an M4
+Pro (24 GB) a summary takes ~20 s and the rule check ~2 s, so one machine should summarise ~150
+alerts an hour (arithmetic, not load-tested).
 
 ## What each run taught
 
@@ -112,5 +117,17 @@ check can't recover what the description leaves out.
 product left the table between the first and last frame, the model never said yes. A required
 zone changed nothing on the sample video, where someone always stands in it.
 
-**Next:** real footage recorded with consent, and a stronger VLM; prompts and rules have stopped
+**18.** Each model also ran its own rule check. At 8 frames Qwen3.5 9B caught 18 thefts the 8B
+missed and missed 5 it caught (sign test p ≈ 0.01). Its 5 false alarms against 2 are within
+noise. It is ~3× faster: under a third of the image tokens (~300 vs ~1,050 per frame). 12 frames, picked on dev (14/20, 0/20),
+held up on the test sets. Molmo 3 8B flagged nothing (0/20 on test3). Rerun on the same Ollama
+(0.40.21), the 8B scored 6/20 on test3 (7/20 in run 12).
+
+**19.** On run 13's clips Qwen3.5 caught 6 thefts the 8B missed and missed 3 it caught; it raised 3
+false alarms against 1, all at level 1 from Frigate's own score (someone picking up a product and
+walking off or looking around with it, or putting an item from a backpack on the table). Neither difference is significant
+(p ≈ 0.5); the offline gain in run 18 was larger. Speed is the clear gain: summaries arrive ~60 s
+after a review closes instead of ~100 s.
+
+**Next:** real footage recorded with consent; on staged clips prompts and rules have stopped
 being useful levers.

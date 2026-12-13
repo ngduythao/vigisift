@@ -42,9 +42,11 @@ DEMO_CAMERAS = {"shop_aisle", "eval_cam"}
 DEMO_DEVICES = {"lamp-1", "fan-1", "plug-1"}
 
 BANNER = f"""<div id="demo-banner">
-  Demo with recorded alerts. The AI text is real output from qwen3-vl:8b-instruct on staged clips
-  (Shoplifting Dataset, MNNIT, CC BY 4.0) and a public store video (Intel, CC BY 4.0).
-  Verdicts stay in this tab. <a href="{REPO}">Source on GitHub</a>
+  Demo with recorded alerts. The AI text is real output from qwen3.5:9b on staged clips
+  (Shoplifting Dataset, MNNIT, CC BY 4.0) and a public store video (Intel, CC BY 4.0). The thefts
+  are picked from those it caught; it catches about half
+  (<a href="{REPO}/blob/main/docs/03-eval.md">eval</a>). Verdicts stay in this tab.
+  <a href="{REPO}">Source on GitHub</a>
 </div>
 <style>
   body {{ display: flex; flex-direction: column; }}
