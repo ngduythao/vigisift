@@ -14,8 +14,9 @@ SUMMARY_GRACE_MIN = 10
 # Reviews that ended in this window, before the grace period, are counted.
 SUMMARY_WINDOW_MIN = 60
 # Only cameras Frigate summarised at least once in this many days: one with summaries off
-# isn't missing them.
-SUMMARISED_CAMERA_DAYS = 7
+# isn't missing them. A vision model down this long drops out, and one that never worked is
+# never counted: the Ollama check covers this machine's.
+SUMMARISED_CAMERA_DAYS = 30
 # A lone timeout is noise: a site fails from this many bare alerts, when they are most of them.
 MIN_MISSING = 2
 

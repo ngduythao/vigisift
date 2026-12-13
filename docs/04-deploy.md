@@ -66,7 +66,7 @@ days, so older alerts keep their text only. Backups keep deleted rows up to 3 mo
 ## Backups
 
 The `backup` service ([postgres-backup-local](https://github.com/prodrigestivill/docker-postgres-backup-local))
-dumps the database every 6 hours into the `postgres-backups` volume: every dump of the last 24
+dumps the database when it starts and every 6 hours into the `postgres-backups` volume: every dump of the last 24
 hours in `last/`, plus the latest of each of 7 days, 4 weeks and 3 months. Run one now with
 `docker compose exec backup /backup.sh`.
 
@@ -82,6 +82,7 @@ Restore: pick a dump by its date, from `docker compose exec backup ls -l /backup
 empty database.
 
 ```bash
+docker compose cp backup:/backups/last/vigisift-YYYYMMDD-HHMMSS.sql.gz ./vigisift-YYYY-MM-DD.sql.gz
 docker compose stop api backup
 docker compose exec postgres dropdb -U postgres --force vigisift
 docker compose exec postgres createdb -U postgres vigisift
@@ -101,8 +102,8 @@ http://127.0.0.1:8090 (`deploy/gatus/config.yaml`). It alerts after 3 failed che
 | `api` | MQTT or Valkey is down (`/healthz`) |
 | `database` | the database can't be read |
 | `sites` | a site's Frigate API went unread for 3 reconcile cycles (15 minutes by default) |
-| `summaries` | at a site, most alerts that ended in the last hour have no AI summary (cameras never summarised don't count) |
-| `ollama` | Ollama on this machine doesn't answer or lacks `OLLAMA_MODEL`; delete it from the config without a local Ollama |
+| `summaries` | at a site, most alerts that ended in the last hour have no AI summary (only cameras summarised in the last 30 days count) |
+| `ollama` | Ollama on this machine doesn't answer or lacks `RULE_CHECK_MODEL`; delete it from the config without a local Ollama |
 | `backup` | a backup failed, or none arrived for 7 to 14 hours |
 
 Telegram: create a bot with `@BotFather`, send it a message, read the chat id from

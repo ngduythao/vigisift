@@ -239,8 +239,10 @@ def create_app(
                 )
         except Exception as error:
             # Down, starting, out of connections, a wrong password: all show as the database.
-            log.warning("pipeline check can't read the database: %r", error)
-            return JSONResponse({"database": False}, status_code=503)
+            log.warning("pipeline check can't read the database: %r", error, exc_info=True)
+            # Empty lists, so the monitor's site and summary checks don't page for this too.
+            body = {"database": False, "stale_sites": [], "sites_without_summaries": []}
+            return JSONResponse(body, status_code=503)
         return JSONResponse({"database": True, **status.as_json()})
 
     # Read once and served from memory, with the policy hashed from these same bytes: a page

@@ -75,7 +75,7 @@ endpoints:
     group: vigisift
     url: "${OLLAMA_URL}/api/show"
     method: POST
-    body: '{"model": "${OLLAMA_MODEL}"}'
+    body: '{"model": "${VLM_MODEL}"}'
     interval: 1m
     conditions:
       - "[STATUS] == 200"

@@ -20,6 +20,13 @@ def settings(settings: Settings) -> Settings:
 
 
 @pytest.fixture
+def frigate(frigate: FakeFrigateApi) -> FakeFrigateApi:
+    """Reconcile can't read the demo site, so only the tests move its mark."""
+    frigate.failing = {"demo"}
+    return frigate
+
+
+@pytest.fixture
 async def synced(runtime: Runtime) -> AsyncIterator[None]:
     """The demo site's Frigate was read a moment ago."""
     async with runtime.session() as session:
@@ -81,7 +88,8 @@ async def test_the_check_failing_reports_the_database(
 
     response = await anonymous.get("/healthz/pipeline", headers=AUTH)
 
-    assert response.status_code == 503 and response.json() == {"database": False}
+    assert response.status_code == 503
+    assert response.json() == {"database": False, "stale_sites": [], "sites_without_summaries": []}
 
 
 @pytest.mark.usefixtures("synced")
@@ -99,9 +107,8 @@ async def test_a_working_pipeline_reports_nothing_wrong(
 
 
 async def test_a_site_unread_for_three_cycles_is_stale(
-    anonymous: AsyncClient, runtime: Runtime, frigate: FakeFrigateApi
+    anonymous: AsyncClient, runtime: Runtime
 ) -> None:
-    frigate.failing = {"demo"}  # reconcile can't read it, so nothing moves the mark meanwhile
     just_added = await _check(anonymous)
     async with runtime.session() as session:
         await session.execute(text("UPDATE sites SET created_at = now() - interval '16 minutes'"))
