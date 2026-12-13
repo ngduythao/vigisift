@@ -1,6 +1,7 @@
-# Networks: only the api reaches Postgres and Valkey (`backend`). Frigate and MediaMTX parse
-# untrusted camera streams, so they get only what they need: the broker and each other. Ports
-# published on 127.0.0.1 below still reach every service from the host.
+# Networks: only the api reaches Postgres (`db`, with the backup job) and Valkey (`backend`).
+# Frigate and MediaMTX parse untrusted camera streams, so they get only what they need: the
+# broker and each other. Ports published on 127.0.0.1 below still reach every service from the
+# host.
 #
 # Passwords: the defaults are public development values. For anything but a laptop set
 # POSTGRES_PASSWORD (before the first `up`: Postgres reads it only when it creates its data;
@@ -17,7 +18,7 @@ services:
     volumes:
       # Named, so `docker compose down` and `up` keep the database.
       - postgres-data:/var/lib/postgresql/data
-    networks: [backend]
+    networks: [db]
     ports:
       - "127.0.0.1:5434:5432"
     healthcheck:
@@ -104,7 +105,7 @@ services:
   api:
     build: .
     restart: unless-stopped
-    networks: [backend, broker, edge, monitor]
+    networks: [db, backend, broker, edge, monitor]
     depends_on:
       postgres:
         condition: service_healthy
@@ -192,12 +193,14 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
-  # Daily pg_dump with rotation: 7 daily, 4 weekly, 6 monthly (docs/04-deploy.md, "Backups").
-  # Each run reports to Gatus, which alerts when a day passes without a good one.
+  # pg_dump every 6 hours, keeping 7 daily, 4 weekly and 3 monthly (docs/04-deploy.md,
+  # "Backups"). Each run reports to Gatus, which alerts when one fails or none arrives. Runs as
+  # root: the named volume is root's, and the job only reads Postgres. Its major version must
+  # match Postgres's.
   backup:
     image: prodrigestivill/postgres-backup-local:16-alpine-8cdc61e
     restart: unless-stopped
-    networks: [backend, monitor]
+    networks: [db, monitor]
     depends_on:
       postgres:
         condition: service_healthy
@@ -208,14 +211,18 @@ services:
       POSTGRES_DB: vigisift
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      SCHEDULE: "@daily"
-      BACKUP_ON_START: "TRUE"
+      SCHEDULE: "@every 6h"
+      BACKUP_KEEP_MONTHS: 3
       TZ: ${TZ:-UTC}
       WEBHOOK_POST_BACKUP_URL: http://gatus:8080/api/v1/endpoints/vigisift_backup/external?success=true
       WEBHOOK_ERROR_URL: http://gatus:8080/api/v1/endpoints/vigisift_backup/external?success=false&error=backup-failed
-      WEBHOOK_EXTRA_ARGS: --oauth2-bearer ${MONITOR_TOKEN:-vigisift-dev-monitor} --retry-connrefused
+      # Split on spaces by the image's hook, so the token must be letters and digits.
+      WEBHOOK_EXTRA_ARGS: --fail --retry-connrefused --oauth2-bearer ${MONITOR_TOKEN:-vigisift-dev-monitor}
     volumes:
       - postgres-backups:/backups
+    tmpfs:
+      # The base image declares this volume; unused here, it would linger as an anonymous one.
+      - /var/lib/postgresql/data
     healthcheck:
       # The image checks every 5 minutes, which would hold `make demo` (--wait) that long.
       test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/"]
@@ -232,6 +239,8 @@ services:
     networks: [monitor]
     environment:
       MONITOR_TOKEN: ${MONITOR_TOKEN:-vigisift-dev-monitor}
+      OLLAMA_URL: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     extra_hosts:
@@ -260,6 +269,7 @@ services:
       - "127.0.0.1:8443:8443"
 
 networks:
+  db:
   backend:
   broker:
   media:

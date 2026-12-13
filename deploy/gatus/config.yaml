@@ -18,6 +18,8 @@ alerting:
       success-threshold: 2
       send-on-resolved: true
 
+# One endpoint per problem: Gatus alerts once per endpoint, so a site down for a week must not
+# hide the database going down meanwhile.
 endpoints:
   - name: api
     group: vigisift
@@ -30,34 +32,56 @@ endpoints:
       - type: telegram
         description: "VigiSift is down or lost MQTT or Valkey"
 
-  - name: pipeline
+  - name: database
     group: vigisift
     url: http://api:8000/healthz/pipeline
     interval: 1m
     headers:
       Authorization: "Bearer ${MONITOR_TOKEN}"
     conditions:
-      # 503 while the database is down.
       - "[STATUS] == 200"
-      # A site's Frigate API unread for 15 minutes: Frigate down, network or credentials.
-      - "len([BODY].stale_sites) == 0"
-      # Most alerts of the last hour without an AI summary: the vision model is down or
-      # overloaded.
-      - "[BODY].summaries.ok == true"
     alerts:
       - type: telegram
-        description: "database down, a site's Frigate unreachable, or AI summaries missing"
+        description: "the database can't be read"
 
-  # Ollama on this machine. Sites with their own vision model show up in `summaries` above.
+  - name: sites
+    group: vigisift
+    url: http://api:8000/healthz/pipeline
+    interval: 1m
+    headers:
+      Authorization: "Bearer ${MONITOR_TOKEN}"
+    conditions:
+      # A site's Frigate API unread for 3 reconcile cycles (15 minutes by default).
+      - "len([BODY].stale_sites) == 0"
+    alerts:
+      - type: telegram
+        description: "a site's Frigate can't be reached: Frigate down, network or credentials"
+
+  - name: summaries
+    group: vigisift
+    url: http://api:8000/healthz/pipeline
+    interval: 1m
+    headers:
+      Authorization: "Bearer ${MONITOR_TOKEN}"
+    conditions:
+      # A site where most alerts of the last hour have no AI summary.
+      - "len([BODY].sites_without_summaries) == 0"
+    alerts:
+      - type: telegram
+        description: "alerts arrive without AI summaries: a vision model down or overloaded"
+
+  # Ollama on this machine, with the model pulled. Without a local Ollama, delete this block.
   - name: ollama
     group: vigisift
-    url: http://host.docker.internal:11434/api/version
+    url: "${OLLAMA_URL}/api/show"
+    method: POST
+    body: '{"model": "${OLLAMA_MODEL}"}'
     interval: 1m
     conditions:
       - "[STATUS] == 200"
     alerts:
       - type: telegram
-        description: "Ollama isn't answering: no AI summaries from this machine"
+        description: "Ollama isn't answering or lacks the model: no AI summaries from this machine"
 
 # The backup service pushes each run's result here (compose.yml, `backup`).
 external-endpoints:
@@ -65,10 +89,10 @@ external-endpoints:
     group: vigisift
     token: "${MONITOR_TOKEN}"
     heartbeat:
-      # Backups run daily: alert when a day and an hour pass without a good one.
-      interval: 25h
+      # Backups run every 6 hours. Gatus looks every 7, so a missed run shows within 14 hours.
+      interval: 7h
     alerts:
-      # One failed run or one missed day is enough.
+      # One failed run or one missed check is enough.
       - type: telegram
         description: "database backup failed or didn't run"
         failure-threshold: 1

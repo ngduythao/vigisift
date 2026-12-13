@@ -12,7 +12,6 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.exc import InterfaceError, OperationalError
 
 from vigisift import background, bootstrap
 from vigisift.config import Settings, load_settings
@@ -225,7 +224,7 @@ def create_app(
     @app.get("/healthz/pipeline", include_in_schema=False)
     async def healthz_pipeline(request: Request) -> JSONResponse:
         """For a monitor (deploy/gatus): unreachable sites and missing AI summaries, behind a
-        token since it tells which sites are blind. 503 only when the database is down."""
+        token since it tells which sites are blind. 503 when the check can't run."""
         runtime: Runtime = request.app.state.runtime
         token = runtime.settings.monitor_token
         if token is None:
@@ -238,8 +237,9 @@ def create_app(
                 status = await pipeline_status(
                     session, runtime.settings.frigate_reconcile_interval_sec
                 )
-        except (OperationalError, InterfaceError, OSError, TimeoutError) as error:
-            log.warning("pipeline check can't read the database: %s", error)
+        except Exception as error:
+            # Down, starting, out of connections, a wrong password: all show as the database.
+            log.warning("pipeline check can't read the database: %r", error)
             return JSONResponse({"database": False}, status_code=503)
         return JSONResponse({"database": True, **status.as_json()})
 

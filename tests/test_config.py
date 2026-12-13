@@ -45,6 +45,7 @@ def test_the_anthropic_key_can_live_in_the_env_file(
         "DATABASE_URL=postgresql+asyncpg://x\nANTHROPIC_API_KEY=sk-test\n"
         # compose's own variables share the file: not settings, and not errors.
         "POSTGRES_PASSWORD=x\nVALKEY_PASSWORD=y\nFORWARDED_ALLOW_IPS=*\n"
+        "TELEGRAM_BOT_TOKEN=1:t\nTELEGRAM_CHAT_ID=42\n"
     )
 
     settings = Settings(_env_file=env)

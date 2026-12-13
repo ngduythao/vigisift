@@ -55,7 +55,7 @@ flowchart LR
 | Eval | labelled clips through a fake camera into real Frigate, scored per layer (`scripts/eval_alerts.py`) |
 | Devices | telemetry, commands with ack and timeout, presence |
 | Assistant | tool loop on Ollama or Claude (daily token budget for Claude); the same tools read-only over MCP |
-| Operations | daily Postgres backups; Gatus checks the api, sites, AI summaries, Ollama and backups, with Telegram alerts |
+| Operations | Postgres backups every 6 hours; Gatus checks the api, database, sites, AI summaries, Ollama and backups, with Telegram alerts |
 
 ## Run
 
