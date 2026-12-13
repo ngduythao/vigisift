@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # The vision model everything defaults to: Frigate's summaries, the rule re-check, the local
 # assistant and the offline eval. One copy loaded in Ollama serves them all. The Frigate
 # template (deploy/frigate/config.template.yml) and .env.example name it too: change all three.
-DEFAULT_VLM_MODEL = "qwen3-vl:8b-instruct"
+DEFAULT_VLM_MODEL = "qwen3.5:9b"
 
 # The MQTT password committed in deploy/mosquitto/passwd for development. Fine on a laptop, where
 # the broker listens on 127.0.0.1 only; anywhere real it lets anyone command every device.
@@ -80,8 +80,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
 
     # Local model through Ollama for the assistant: no per-token cost. Same model Frigate uses
-    # for summaries, so Ollama keeps only one model loaded. The `qwen3-vl:8b` tag is the Thinking
-    # build: slow, and another 6 GB to download.
+    # for summaries, so Ollama keeps only one model loaded.
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = DEFAULT_VLM_MODEL
 

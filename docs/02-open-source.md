@@ -8,7 +8,7 @@ nothing free does. Checked 2026-10-22, updated since.
 | Area | Reused or built | Why |
 |---|---|---|
 | Detection, recording, clips, people counts | **Frigate** (MIT) | far better than anything we'd write |
-| Alert summaries and threat level | **Frigate** review summaries + Ollama (`qwen3-vl:8b-instruct`) | up to 20 frames, per-camera prompt; VigiSift measures them |
+| Alert summaries and threat level | **Frigate** review summaries + Ollama (`qwen3.5:9b`) | up to 20 frames, per-camera prompt; VigiSift measures them |
 | Detection on a Mac | **apple-silicon-detector** (MIT), optional | same results, ~43% CPU instead of ~99% |
 | Live viewing | **Frigate** (go2rtc) | MediaMTX only plays sample video as fake cameras |
 | Box tracking over clips | **ByteTrack** + OC-SORT's re-finding (MIT), adapted | Frigate's norfair needs numpy < 2; ByteTrack's Kalman filter is deep_sort's (GPL-3.0), so filterpy's (MIT) steps replace it |
@@ -34,12 +34,12 @@ Recorded next to the settings in `deploy/frigate/config.template.yml`:
 
 - `detect.enabled` defaults to `false`: cameras record but never alert.
 - Without `version: 0.18-0`, Frigate "migrates" the config from 0.13 and breaks the `genai` block.
-- The VLM frame count comes from `provider_options.options.num_ctx` (6100 → 8 frames on 4:3, 6 on
-  16:9); Ollama gets `runtime_options.options.num_ctx` (16384). With `qwen3-vl` each image costs
-  ~1,050 tokens at any size.
-- The VLM call has a hard 120 s timeout. Use the `ollama` provider (it sends `think: false`) and an
-  `-instruct` tag: Ollama's `qwen3-vl:4b` is the Thinking build. With 8B and 8 frames a review takes
-  ~65 s; one M4 Pro keeps up with ~50 alerts/hour.
+- The VLM frame count is `(provider_options.options.num_ctx − 4100) / (pixels / 1250)`, at most one
+  per second of review (7100 → 12 frames on 4:3, 9 on 16:9); Ollama gets
+  `runtime_options.options.num_ctx` (16384). Qwen3.5 spends ~300 tokens on a 480-high 4:3 frame.
+- The VLM call has a hard 120 s timeout. Use the `ollama` provider (it sends `think: false`) and a model
+  that obeys it: Ollama's `qwen3-vl:4b` is a Thinking build that doesn't. With Qwen3.5 and 12
+  frames a review takes ~23 s; one M4 Pro should keep up with ~150 alerts/hour.
 - The `genai` message widens review times by 10% of the duration (≤ 5 s each end), and Frigate
   stores the widened times.
 - Rules change live: `PUT /api/config/set` with `update_topic: config/cameras/<cam>/review`
@@ -53,5 +53,5 @@ Frigate: [repo](https://github.com/blakeblackshear/frigate),
 [MQTT](https://docs.frigate.video/integrations/mqtt/),
 [detectors](https://docs.frigate.video/configuration/object_detectors).
 Valkey vs Redis: [Phoronix](https://www.phoronix.com/news/Redis-8.0-Goes-AGPLv3).
-VLM: [Qwen3-VL](https://github.com/qwenlm/qwen3-vl). Theft detection:
+VLM: [Qwen3.5](https://github.com/QwenLM/Qwen3.5), [on Ollama](https://ollama.com/library/qwen3.5). Theft detection:
 [Paza](https://arxiv.org/abs/2604.14846), [PoseLift](https://github.com/TeCSAR-UNCC/PoseLift).

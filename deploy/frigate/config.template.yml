@@ -62,28 +62,27 @@ detectors:
 
 genai:
   # Ollama runs on the host to use the Mac's GPU; the container calls out through
-  # host.docker.internal. Pull the model first: `ollama pull qwen3-vl:8b-instruct` (6.2 GB).
-  # The 8B build caught 7/20 unseen theft clips, the 4B build 3/20, both with 0 false alarms
-  # (docs/03-eval.md run 10); a 24 GB machine can't hold a larger one.
-  # Use the instruct build: the `qwen3-vl:4b` tag points to the Thinking build, which always
-  # "thinks" for hundreds to over a thousand tokens even with `think: false`, and most requests hit
-  # the 120-second timeout (eval: 17/29 alerts had no summary, docs/03-eval.md).
+  # host.docker.internal. Pull the model first: `ollama pull qwen3.5:9b` (7.6 GB).
+  # Offline on 60 theft and 60 normal clips, Qwen3.5 9B at 12 frames caught 37 thefts with 3 false
+  # alarms in ~21 s per review; `qwen3-vl:8b-instruct` caught 21 with 2 in ~62 s (docs/03-eval.md
+  # run 18). Through Frigate the two flag alike, and Qwen3.5 is ~3× faster (run 19). A 24 GB
+  # machine can't hold a larger one. A model must answer with `think: false`: Ollama's
+  # `qwen3-vl:4b` tag is a Thinking build that ignores it and times out (runs 1–2).
   #
   # Two different num_ctx numbers, on purpose:
   # - provider_options.options.num_ctx is ONLY for Frigate to compute the frame count:
   #     min((num_ctx - 4100) / estimated_tokens_per_image, 24000 / ..., seconds)
   #   Frigate estimates ~1 token per 1250 pixels of a 480-high frame, so the frame count
-  #   depends on the camera's aspect ratio: 6100 gives 8 frames on a 4:3 camera (246 tokens
-  #   per frame, like eval_cam) but 6 frames on 16:9 (328 tokens). For 8 frames on a 16:9
-  #   camera set 6800 (a 4:3 camera then gets 11 frames).
-  #   Why 8: on the 8B build, 8 frames catch 7/20 theft clips like 10 frames, but take
-  #   ~64 seconds per review instead of ~86 (docs/03-eval.md run 12). Frigate calls the VLM
-  #   with a HARD 120-second timeout and Ollama handles one review at a time: 10 frames keep
-  #   up with only ~35 alerts per hour; denser alerts queue and then time out.
+  #   depends on the camera's aspect ratio: 7100 gives 12 frames on a 4:3 camera (246 tokens
+  #   per frame, like eval_cam) but 9 frames on 16:9 (328 tokens). For 12 frames on a 16:9
+  #   camera set 8100 (a 4:3 camera then gets 16 frames).
+  #   Why 12: 12 frames caught 3 more thefts than 8 with 2 fewer false alarms, ~3 s slower per
+  #   review (run 18). Frigate calls the VLM with a HARD 120-second timeout and Ollama handles
+  #   one review at a time, so speed sets how many alerts one machine can summarise.
   # - runtime_options.options is what is actually sent to Ollama (Frigate merges
-  #   runtime_options over provider_options). qwen3-vl on Ollama uses ~1,050 tokens
-  #   per image at any resolution (measured); 8 frames (~8,400) + prompt ~4,000 +
-  #   ~1,000 returned tokens still fit in 16,384; 13 frames don't.
+  #   runtime_options over provider_options). Qwen3.5 on Ollama uses ~300 tokens per 480-high
+  #   4:3 frame and ~400 per 16:9 one (measured); 16 frames (~6,500) + prompt ~2,100 +
+  #   ~1,000 returned tokens fit in 16,384.
   # The `ollama` provider sends `think: false`; through the OpenAI endpoint Ollama ignores
   # that flag, and the model "thinks" before answering and passes the hard 120-second timeout.
   local:
@@ -91,16 +90,16 @@ genai:
     base_url: http://host.docker.internal:11434
     # VigiSift's rule re-check uses the same model (DEFAULT_VLM_MODEL in src/vigisift/config.py,
     # RULE_CHECK_MODEL in .env): change both together.
-    model: qwen3-vl:8b-instruct
+    model: qwen3.5:9b
     roles:
       - descriptions
     provider_options:
       # Release the model from memory after 10 minutes unused: the dev build runs on a daily-use
-      # machine and shouldn't hold 5.7 GB forever. The first call after that takes ~1 minute longer
+      # machine and shouldn't hold 8.4 GB forever. The first call after that takes ~1 minute longer
       # to reload. On a machine dedicated to the VLM, set -1 (keep forever).
       keep_alive: 10m
       options:
-        num_ctx: 6100
+        num_ctx: 7100
     runtime_options:
       # Frigate only sends `think: false` itself when it can ask Ollama whether the model
       # has thinking, and it remembers the result of a FAILED ask too. This block is passed
@@ -147,7 +146,7 @@ review:
     alerts: true
     detections: false
     # 480p frames cut from recordings instead of ~180p previews: hands and objects are clearer,
-    # and with qwen3-vl on Ollama they cost the same tokens (Ollama resizes images itself).
+    # at ~300 tokens per frame with Qwen3.5 instead of ~70.
     image_source: recordings
     # No preferred_language: summaries in English, one less demand on a small
     # model. If you change the language, measure again with the eval (scripts/eval_grading.py).
