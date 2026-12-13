@@ -28,6 +28,7 @@ endpoints:
       - "[STATUS] == 200"
     alerts:
       - type: telegram
+        description: "VigiSift is down or lost MQTT or Valkey"
 
   - name: pipeline
     group: vigisift
@@ -45,6 +46,7 @@ endpoints:
       - "[BODY].summaries.ok == true"
     alerts:
       - type: telegram
+        description: "database down, a site's Frigate unreachable, or AI summaries missing"
 
   # Ollama on this machine. Sites with their own vision model show up in `summaries` above.
   - name: ollama
@@ -55,6 +57,7 @@ endpoints:
       - "[STATUS] == 200"
     alerts:
       - type: telegram
+        description: "Ollama isn't answering: no AI summaries from this machine"
 
 # The backup service pushes each run's result here (compose.yml, `backup`).
 external-endpoints:
@@ -67,5 +70,6 @@ external-endpoints:
     alerts:
       # One failed run or one missed day is enough.
       - type: telegram
+        description: "database backup failed or didn't run"
         failure-threshold: 1
         success-threshold: 1

@@ -80,7 +80,8 @@ Restore into an empty database:
 docker compose stop api
 docker compose exec postgres dropdb -U postgres vigisift
 docker compose exec postgres createdb -U postgres vigisift
-gunzip -c vigisift-YYYY-MM-DD.sql.gz | docker compose exec -T postgres psql -q -U postgres -d vigisift
+gunzip -c vigisift-YYYY-MM-DD.sql.gz |
+  docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d vigisift
 docker compose start api
 ```
 
