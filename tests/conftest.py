@@ -13,7 +13,7 @@ from vigisift.app import create_app
 from vigisift.config import Settings
 from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.auth.passwords import hash_password
-from vigisift.infra.db.database import apply_schema, create_engine
+from vigisift.infra.db.database import create_engine, migrate
 from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime
 
@@ -102,7 +102,7 @@ async def app(
     clip_boxer: ClipBoxer | None,
 ) -> AsyncIterator[FastAPI]:
     engine = create_engine(settings)
-    await apply_schema(engine)
+    await migrate(engine)
     async with engine.begin() as connection:
         await connection.execute(
             text(

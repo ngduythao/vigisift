@@ -36,7 +36,7 @@ from vigisift.features.telemetry.handlers import on_telemetry
 from vigisift.features.telemetry.hub import EventHub
 from vigisift.features.telemetry.routes import router as telemetry_router
 from vigisift.infra.cache.events import RedisEventBus
-from vigisift.infra.db.database import apply_schema, create_engine
+from vigisift.infra.db.database import create_engine, migrate
 from vigisift.ports.frigate import FrigateApi
 from vigisift.ports.llm import ChatModel
 from vigisift.ports.messaging import MqttClient
@@ -133,7 +133,7 @@ def create_app(
         async with AsyncExitStack() as stack:
             engine = create_engine(resolved)
             stack.push_async_callback(engine.dispose)
-            await apply_schema(engine)
+            await migrate(engine)
             redis = bootstrap.build_redis(resolved)
             stack.push_async_callback(redis.aclose)
             hub = EventHub()

@@ -28,7 +28,7 @@ evals/           labelled clip manifest (videos are downloaded)
 | # | File | What it shows |
 |---|---|---|
 | 1 | `domain/device.py` | the state machine: valid transitions in one table |
-| 2 | `infra/db/schema.sql` | which constraint protects what; `alert_list`, the view every screen reads |
+| 2 | `infra/db/migrations/versions/` | which constraint protects what; `alert_list`, the view every screen reads |
 | 3 | `ports/` | what features need from outside, as Protocols |
 | 4 | `features/telemetry/ingest.py`, `hub.py` | MQTT → validate → store → push; one queue per WebSocket |
 | 5 | `features/devices/commands.py` | commands: idempotency, state machine, ack, expiry |
@@ -60,9 +60,11 @@ own flag), a summary travels whole. Tests run all 24 orders of the four message 
 `ON CONFLICT DO NOTHING`, since `FOR UPDATE` can't lock a row that doesn't exist yet.
 
 **One definition of an alert.** The effective level (the higher of Frigate's and the rule check's)
-is a generated column, and the `alert_list` view is what every screen reads. Schema changes run
-under an advisory lock and only when the sha of `schema.sql` changes: a no-op `ALTER TABLE` still
-takes an exclusive lock.
+is a generated column, and the `alert_list` view is what every screen reads.
+
+**Migrate only what's missing.** The api runs the migrations the database lacks at start, in one
+transaction under an advisory lock, giving up on a lock after 5 s. With none missing nothing runs:
+a no-op `ALTER TABLE` still takes an exclusive lock.
 
 **No lock while the model thinks.** The rule check claims an alert with a lease, asks the model
 with no transaction open, and saves only if the summary is unchanged. A failing alert backs off
@@ -89,6 +91,16 @@ Frigate config every 5 minutes and pushes again on drift, like a Kubernetes cont
 
 **Tier the cost.** A VLM call per frame would cost millions a month at scale. Frigate tiers it:
 motion, then detection, then one VLM summary per alert, run locally.
+
+## Changing the schema
+
+```bash
+uv run alembic revision --rev-id 0002 -m "add x"
+```
+
+Write `upgrade` and `downgrade` in SQL with `op.execute`, in the new file under
+`infra/db/migrations/versions/`. `make test` checks that every migration undoes and redoes to the
+same schema. Never edit one that has run somewhere; add another.
 
 ## Try it
 

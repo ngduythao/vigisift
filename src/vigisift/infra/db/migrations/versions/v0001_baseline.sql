@@ -1,3 +1,7 @@
+-- The schema before migrations, as the old `schema.sql` left it. Every statement is idempotent, so this
+-- also brings a database made by any earlier version up to here. Frozen: change the schema with
+-- a new migration (docs/01-source-guide.md, "Changing the schema").
+
 CREATE TABLE IF NOT EXISTS devices (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -201,3 +205,6 @@ LEFT JOIN LATERAL (
     ORDER BY decided_at DESC LIMIT 1
 ) v ON TRUE
 LEFT JOIN operators o ON o.id = v.operator_id;
+
+-- Where the schema's sha was kept before migrations.
+DROP TABLE IF EXISTS schema_state;

@@ -13,6 +13,7 @@ nothing free does. Checked 2026-10-22, updated since.
 | Live viewing | **Frigate** (go2rtc) | MediaMTX only plays sample video as fake cameras |
 | Box tracking over clips | **ByteTrack** + OC-SORT's re-finding (MIT), adapted | Frigate's norfair needs numpy < 2; ByteTrack's Kalman filter is deep_sort's (GPL-3.0), so filterpy's (MIT) steps replace it |
 | Cache, locks, pub/sub | **Valkey** (BSD-3) | drop-in for Redis, fully open |
+| Schema migrations | **Alembic** (MIT) | SQLAlchemy's own: versioned, transactional, reversible |
 | Database backups | **postgres-backup-local** (MIT) | pg_dump on a schedule with daily, weekly and monthly rotation and a health port |
 | Health checks, alerts | **Gatus** (Apache-2.0) | checks and alerts as config in git; heartbeats for jobs that push, like the backup |
 | Token budget, cost ledger | built (~120 lines) | LiteLLM and similar would add a service to run |

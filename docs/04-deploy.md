@@ -145,7 +145,19 @@ Postgres. API docs are off unless `API_DOCS=true`.
 
 ## Upgrading
 
-Stop the old api first: a changed schema gives up on a lock after 5 s and the start fails.
+Back up first (`docker compose exec backup /backup.sh`), stop the old api, then start the new one:
+it runs the migrations the database lacks. A migration gives up on a lock after 5 s and the start
+fails, saying so; an older api refuses a database migrated past it.
+
+To go back a version, undo its migrations with the NEWER image before starting the older one:
+
+```bash
+docker compose stop api
+docker compose run --rm --no-deps api alembic history   # find the older version's head
+docker compose run --rm --no-deps api alembic downgrade <revision>
+```
+
+The first migration can't be undone; restore the backup instead.
 
 A new Postgres major version needs the `backup` image's matching tag (`17-alpine-…`): pg_dump
 refuses a newer server.

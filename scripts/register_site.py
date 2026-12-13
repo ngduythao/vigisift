@@ -16,7 +16,7 @@ from vigisift.config import load_settings, reaches_beyond_lan
 from vigisift.domain.alert import SITE_ID
 from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.topics import frigate_topic_prefix
-from vigisift.infra.db.database import apply_schema, create_engine
+from vigisift.infra.db.database import create_engine, migrate
 
 
 def _url(value: str) -> str:
@@ -59,7 +59,7 @@ async def main(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
     engine = create_engine(load_settings())
-    await apply_schema(engine)
+    await migrate(engine)
     async with engine.begin() as connection:
         await upsert_site(connection, args.site_id, args.name, args.ui_url, args.api_url)
     await engine.dispose()
