@@ -13,7 +13,7 @@ from vigisift.ports.vision import ClipUnreadableError
 
 MODEL = ROOT / "deploy" / "frigate" / "config" / "model_cache" / "yolov9-t-320.onnx"
 # A staged clip with two people in view, recorded for the demo (samples/ isn't committed).
-DEMO_CLIP = ROOT / "samples" / "demo" / "data" / "clips" / "1793937419.146169-6cn704.mp4"
+DEMO_CLIP = ROOT / "samples" / "demo" / "data" / "clips" / "1797153655.312553-3bjhhs.mp4"
 
 
 def _clip(seconds: float = 1.0, fps: int = 25, start_frame: int = 0) -> bytes:
