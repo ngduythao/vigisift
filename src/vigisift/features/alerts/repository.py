@@ -8,7 +8,7 @@ from vigisift.domain.alert import AlertUpdate, Severity, review_link
 from vigisift.features.shared import rows_affected
 from vigisift.ports.frigate import FrigateSite
 
-# An alert as operators see it: the `alert_list` view in schema.sql.
+# An alert as operators see it: the `alert_list` view (infra/db/migrations).
 _READ = text("SELECT * FROM alert_list WHERE site_id = :site AND review_id = :review")
 
 # Lock the row so merges and re-checks of one review queue up.

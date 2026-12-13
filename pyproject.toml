@@ -24,6 +24,7 @@ dependencies = [
     "pydantic>=2",
     "anyio>=4",
     "httpx2>=2",
+    "alembic>=1.16",
 ]
 
 [dependency-groups]
@@ -64,3 +65,14 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 addopts = "-q"
 asyncio_mode = "auto"
+
+[tool.alembic]
+# The `alembic` command, e.g. `docker compose run --rm --no-deps api alembic current`.
+script_location = "vigisift.infra.db:migrations"
+file_template = "v%%(rev)s_%%(slug)s"
+
+[[tool.alembic.post_write_hooks]]
+name = "ruff"
+type = "module"
+module = "ruff"
+options = "format REVISION_SCRIPT_FILENAME"

@@ -20,9 +20,9 @@ from vigisift.domain.operator import MIN_PASSWORD_LENGTH, USERNAME, Role
 from vigisift.features.auth import repository
 from vigisift.features.auth.passwords import hash_password
 from vigisift.infra.db.database import (
-    apply_schema,
     create_engine,
     create_session_factory,
+    migrate,
     session_scope,
 )
 
@@ -55,7 +55,7 @@ parser.add_argument("--admin", action="store_true", help="may edit camera rules 
 async def main(args: argparse.Namespace) -> None:
     password_hash = hash_password(_password())
     engine = create_engine(load_settings())
-    await apply_schema(engine)
+    await migrate(engine)
     async with session_scope(create_session_factory(engine)) as session:
         await repository.upsert(
             session,

@@ -19,9 +19,9 @@ from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.auth import repository as operators
 from vigisift.features.auth.passwords import hash_password
 from vigisift.infra.db.database import (
-    apply_schema,
     create_engine,
     create_session_factory,
+    migrate,
     session_scope,
 )
 
@@ -39,7 +39,7 @@ DEVICES = [
 
 async def main() -> None:
     engine = create_engine(load_settings())
-    await apply_schema(engine)
+    await migrate(engine)
     async with session_scope(create_session_factory(engine)) as db:
         for site in SITES:
             await upsert_site(db, *site)

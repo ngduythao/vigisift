@@ -1,9 +1,10 @@
-import hashlib
-import pathlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import text
+from alembic import command
+from alembic.config import Config
+from alembic.util import CommandError
+from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -13,7 +14,8 @@ from sqlalchemy.ext.asyncio import (
 
 from vigisift.config import Settings
 
-_SCHEMA = pathlib.Path(__file__).with_name("schema.sql")
+# Also in pyproject.toml, `[tool.alembic]`, for the `alembic` command.
+MIGRATIONS = "vigisift.infra.db:migrations"
 
 
 def create_engine(settings: Settings) -> AsyncEngine:
@@ -24,57 +26,34 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
-def _statements(sql: str) -> list[str]:
-    """Strip comments first, split statements after.
+def alembic_config(connection: Connection) -> Config:
+    """Alembic's settings, for running migrations on this connection (migrations/env.py)."""
+    config = Config()
+    config.set_main_option("script_location", MIGRATIONS)
+    config.attributes["connection"] = connection
+    return config
 
-    The other way round, a ; inside a comment cuts a statement in two, and Postgres
-    reports "syntax error at end of input" somewhere nobody expects.
+
+def _upgrade(connection: Connection) -> None:
+    try:
+        command.upgrade(alembic_config(connection), "head")
+    except CommandError as error:
+        # Mostly "Can't locate revision": a newer version migrated this database.
+        error.add_note('An older VigiSift on a newer database? docs/04-deploy.md, "Upgrading".')
+        raise
+
+
+async def migrate(engine: AsyncEngine) -> None:
+    """Run the migrations the database lacks (infra/db/migrations), in one transaction.
+
+    With none missing, nothing is locked: even a no-op `ALTER TABLE ... ADD COLUMN IF NOT
+    EXISTS` takes an exclusive lock on the table, and behind a long transaction every query on
+    the table would queue behind it. A migration gives up on a lock after 5 seconds (env.py).
+    Stop instances of the previous version first: they don't know the columns a migration adds.
+    One call at a time in a process: Alembic keeps its state in module globals.
     """
-    code = "\n".join(
-        line for line in sql.splitlines() if line.strip() and not line.strip().startswith("--")
-    )
-    return [chunk for chunk in code.split(";") if chunk.strip()]
-
-
-def schema_sha() -> str:
-    return hashlib.sha256(_SCHEMA.read_bytes()).hexdigest()
-
-
-async def apply_schema(engine: AsyncEngine) -> None:
-    """Bring the database to `schema.sql`, or do nothing if it's there already.
-
-    Skipping matters: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` takes an exclusive lock on
-    the table BEFORE it finds the column exists. Behind a long transaction it waits, and every
-    query on the table queues behind it: one instance starting would freeze the others. So
-    the schema runs only when the file changed, and then gives up on a lock after 5 seconds (the
-    start fails with this in the log) rather than freezing. Stop instances of the previous
-    version first: they don't keep the columns a new schema adds.
-    """
-    sha = schema_sha()
     async with engine.begin() as connection:
-        # Instances starting together would race on `CREATE ... IF NOT EXISTS` and
-        # `CREATE OR REPLACE VIEW`; one applies the schema at a time instead.
-        await connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('vigisift.schema'))"))
-        await connection.execute(
-            text(
-                "CREATE TABLE IF NOT EXISTS schema_state ("
-                " id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),"
-                " sha TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
-            )
-        )
-        applied = (await connection.execute(text("SELECT sha FROM schema_state"))).scalar()
-        if applied == sha:
-            return
-        await connection.execute(text("SET LOCAL lock_timeout = '5s'"))
-        for statement in _statements(_SCHEMA.read_text()):
-            await connection.execute(text(statement))
-        await connection.execute(
-            text(
-                "INSERT INTO schema_state (sha) VALUES (:sha)"
-                " ON CONFLICT (id) DO UPDATE SET sha = EXCLUDED.sha, applied_at = now()"
-            ),
-            {"sha": sha},
-        )
+        await connection.run_sync(_upgrade)
 
 
 @asynccontextmanager

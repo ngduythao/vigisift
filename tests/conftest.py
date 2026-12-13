@@ -13,7 +13,7 @@ from vigisift.app import create_app
 from vigisift.config import Settings
 from vigisift.features.alerts.repository import upsert_site
 from vigisift.features.auth.passwords import hash_password
-from vigisift.infra.db.database import apply_schema, create_engine
+from vigisift.infra.db.database import create_engine, migrate
 from vigisift.ports.vision import ClipBoxer
 from vigisift.runtime import Runtime
 
@@ -43,14 +43,11 @@ SEED = [
 
 @pytest.fixture(scope="session", autouse=True)
 def create_test_database() -> None:
-    """Create the test database if missing (Postgres in compose only creates `vigisift`)."""
+    """A new test database each run: a migration from another branch mustn't linger in it."""
     admin = "postgresql://postgres:postgres@127.0.0.1:5434/postgres"
     with psycopg.connect(admin, autocommit=True) as connection:
-        exists = connection.execute(
-            "SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DATABASE,)
-        ).fetchone()
-        if exists is None:
-            connection.execute(f'CREATE DATABASE "{TEST_DATABASE}"')
+        connection.execute(f'DROP DATABASE IF EXISTS "{TEST_DATABASE}" WITH (FORCE)')
+        connection.execute(f'CREATE DATABASE "{TEST_DATABASE}"')
 
 
 @pytest.fixture
@@ -102,7 +99,7 @@ async def app(
     clip_boxer: ClipBoxer | None,
 ) -> AsyncIterator[FastAPI]:
     engine = create_engine(settings)
-    await apply_schema(engine)
+    await migrate(engine)
     async with engine.begin() as connection:
         await connection.execute(
             text(
