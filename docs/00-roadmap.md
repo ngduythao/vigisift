@@ -7,7 +7,8 @@ store). Frigate does the camera work; VigiSift does what a multi-site centre nee
 
 ## Rules
 
-Besides the README's Responsible use and Design decisions:
+Besides the README's Responsible use and the source guide's
+[Lessons in the code](01-source-guide.md#lessons-in-the-code):
 
 - **Measure false alarms before catches.** Every prompt, model or rule change reruns the eval.
 - **No monthly fees on the default path.** Claude and Frigate+ stay optional.

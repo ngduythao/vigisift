@@ -6,7 +6,7 @@ sites, built on [Frigate](https://github.com/blakeblackshear/frigate).
 **[Try the live demo](https://vigisift-demo.vercel.app)**: the real console on 6 recorded alerts,
 3 of them caught thefts. Judge with `1` `2` `3`, move with `J` `K`, play with `Space`.
 
-![The VigiSift console: the alert queue, then the selected alert's clip, AI summary and verdict buttons, with the AI's scene description and observations beside them](docs/images/console.png)
+![The VigiSift console: the alert queue with three suspicious alerts on top, then the selected alert's clip with a box around the person, the AI summary, the camera rule it matches and the verdict buttons, with the AI's scene description and observations beside them](docs/images/console.png)
 
 ## Where it stands
 
@@ -102,25 +102,6 @@ devices), data retention, backups, monitoring, production and upgrades:
 - **Know where text goes.** With the Claude provider or a cloud MCP client, alert summaries leave
   the site.
 
-## Design decisions
-
-- **Merge, don't order.** Every merge is commutative and idempotent; a test replays a real review
-  in all 120 orders.
-- **MQTT is fast, the API is sure.** Catch-up reads each Frigate back through the same merge.
-- **Look, then judge.** The model describes; matching against the camera's rules is a separate
-  text step limited to the rules' own indicators.
-- **Reuse before writing.** Frigate does detection and recording; proven libraries (ByteTrack) do
-  the rest ([docs/02-open-source.md](docs/02-open-source.md)).
-- **QoS 1 plus idempotency.** Commands are committed before they're published and carry
-  `expires_at`, so a late command is dropped (devices need a synced clock, NTP).
-- **Valkey for speed, Postgres for truth.** What may be lost lives in Valkey.
-- **Model output is untrusted.** Tool arguments are validated; tool results are data.
-- **Agents propose, humans decide.** A command waits for the operator who asked; MCP is read-only.
-- **Business logic stays out of adapters.** Features use `ports/`; tests swap in fakes and still
-  run against real Postgres, Valkey and Mosquitto.
-
-Where each lives in the code: [docs/01-source-guide.md](docs/01-source-guide.md).
-
 ## Not done yet
 
 - **Throughput.** Beyond the rate in the table above, alerts arrive without a summary or AI flag
@@ -133,15 +114,17 @@ Where each lives in the code: [docs/01-source-guide.md](docs/01-source-guide.md)
   consent.
 - No single sign-on; operators have local accounts.
 
-Plan and history: [docs/00-roadmap.md](docs/00-roadmap.md). Code tour and layout:
-[docs/01-source-guide.md](docs/01-source-guide.md).
+Plan and history: [docs/00-roadmap.md](docs/00-roadmap.md). Code tour, design lessons and layout:
+[docs/01-source-guide.md](docs/01-source-guide.md). What's reused and why:
+[docs/02-open-source.md](docs/02-open-source.md).
 
 ## Credits
 
 - [Frigate](https://github.com/blakeblackshear/frigate) (MIT): detection, recording, frame selection.
-- [Shoplifting Dataset (2022)](https://doi.org/10.17632/r3yjf35hzr), MNNIT (CC BY 4.0): the eval.
+- [Shoplifting Dataset (2022)](https://doi.org/10.17632/r3yjf35hzr), MNNIT (CC BY 4.0): the eval,
+  4 of the live demo's 6 clips and the screenshot above.
 - [store-aisle-detection.mp4](https://github.com/intel-iot-devkit/sample-videos), intel-iot-devkit
-  (CC BY 4.0): the demo camera and the screenshot above.
+  (CC BY 4.0): the demo camera and the other 2.
 - [Inter](https://rsms.me/inter/) (SIL OFL): the console font.
 - [ByteTrack](https://github.com/ifzhang/ByteTrack), [OC-SORT](https://github.com/noahcao/OC_SORT),
   [filterpy](https://github.com/rlabbe/filterpy) (MIT) and [lap](https://github.com/gatagat/lap)

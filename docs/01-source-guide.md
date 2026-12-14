@@ -18,7 +18,7 @@ src/vigisift/
 ├─ bootstrap.py  composition root for the API and the MCP server
 ├─ app.py        FastAPI factory and lifespan
 └─ mcp_server.py MCP adapter over the same toolbox
-tests/           mirrors src/, plus fakes/ for every port
+tests/           mirrors src/; fakes/ for MQTT, Frigate, models; real Postgres, Valkey, Mosquitto
 deploy/          Mosquitto ACL, Frigate template, MediaMTX fake cameras, Caddy
 evals/           labelled clip manifest (videos are downloaded)
 ```
@@ -53,6 +53,10 @@ removing both turns them red. A good test pins a guarantee, not a line.
 unknown fields, and logs only the names of bad fields, never the text. Frigate widens review times
 before sending a summary, so those times are flagged approximate.
 
+**Model output is untrusted.** The assistant's tool arguments are validated, and tool results go
+back to the model as data, not instructions. Who is asking comes from the session, never from the
+model: a proposed device command waits for that operator's click. MCP is read-only.
+
 **Merge, don't order.** Reports arrive out of order or twice, so every merge is commutative and
 idempotent: severity only rises, labels union, exact times beat approximate ones (the end has its
 own flag), a summary travels whole. Tests run all 24 orders of the four message kinds and all
@@ -66,6 +70,10 @@ is a generated column, and the `alert_list` view is what every screen reads.
 transaction under an advisory lock, giving up on a lock after 5 s. With none missing nothing runs:
 a no-op `ALTER TABLE` still takes an exclusive lock.
 
+**Look, then judge.** Frigate's vision model describes scenes well but scores them cautiously. A
+separate text step asks which of the camera's own indicators the description matches, and may
+answer only from that list.
+
 **No lock while the model thinks.** The rule check claims an alert with a lease, asks the model
 with no transaction open, and saves only if the summary is unchanged. A failing alert backs off
 (1 to 15 minutes, 8 tries).
@@ -76,8 +84,12 @@ doesn't block the others.
 
 **Stay up when a dependency misbehaves.** A bad MQTT message is dropped (paho used to die on it);
 each topic has its own bounded queue; commands are committed before they're published and carry
-`expires_at`; the Valkey listener reconnects and tells consoles to `resync`. `GET /healthz` answers
-503 while MQTT or Valkey is down.
+`expires_at`, so a device drops a late one (its clock must be synced); the Valkey listener
+reconnects and tells consoles to `resync`. `GET /healthz` answers 503 while MQTT or Valkey is down.
+
+**Valkey for speed, Postgres for truth.** Only what may be lost lives in Valkey: sessions, sign-in
+counters, heartbeats, pending confirmations, the token budget, cached boxes, per-cycle locks and
+live events. Losing it signs operators out; alerts, verdicts and rules stay in Postgres.
 
 **One identity per site.** A site's Frigate may write only under `frigate/<site>/#`; VigiSift only
 reads. A real-broker test checks it.
