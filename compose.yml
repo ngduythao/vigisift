@@ -198,7 +198,7 @@ services:
   # root: the named volume is root's, and the job only reads Postgres. Its major version must
   # match Postgres's.
   backup:
-    image: prodrigestivill/postgres-backup-local:16-alpine-8cdc61e
+    image: prodrigestivill/postgres-backup-local:19-alpine-8cdc61e
     restart: unless-stopped
     networks: [db, monitor]
     depends_on:
