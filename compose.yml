@@ -41,7 +41,7 @@ services:
       - mosquitto-data:/mosquitto/data
 
   mediamtx:
-    image: bluenviron/mediamtx:1.22.1-ffmpeg
+    image: bluenviron/mediamtx:1.23.0-ffmpeg
     restart: unless-stopped
     networks: [media]
     ports:
