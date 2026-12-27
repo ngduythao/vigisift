@@ -5,6 +5,7 @@ import pathlib
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator
+from typing import cast
 
 import psycopg
 import pytest
@@ -80,7 +81,10 @@ async def _down(engine: AsyncEngine, revision: str) -> None:
 
 async def _version(engine: AsyncEngine) -> str | None:
     async with engine.connect() as connection:
-        return (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar()
+        return cast(
+            str | None,
+            (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar(),
+        )
 
 
 async def _schema(engine: AsyncEngine) -> list[tuple[object, ...]]:
