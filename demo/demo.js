@@ -24,9 +24,8 @@
   const newestFirst = (a, b) => Date.parse(b.started_at) - Date.parse(a.started_at);
   const inSite = (site) => (a) => !site || a.site_id === site;
 
-  // The same order as the server's queue: most suspicious first, unsummarised between
-  // suspicious and normal, then latest first.
-  const queueOrder = (a, b) => (b.level ?? 0.5) - (a.level ?? 0.5) || newestFirst(a, b);
+  // The same order as the server's queue: newest alerts first across all levels.
+  const queueOrder = newestFirst;
 
   function metrics(alerts, sites) {
     return sites.map(({ id }) => {

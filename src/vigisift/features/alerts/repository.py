@@ -236,9 +236,7 @@ async def unjudged(
 ) -> list[dict[str, Any]]:
     """Alerts (severity alert) nobody has judged, for the review queue.
 
-    Most suspicious first. Alerts without a summary sit between "suspicious" and
-    "normal": unknown means it needs a look, but mustn't hide alerts the AI found
-    suspicious. Within a level, latest first.
+    Newest first so the queue follows the event timeline across all alert levels.
     """
     rows = await session.execute(
         text(
@@ -246,7 +244,7 @@ async def unjudged(
             " WHERE severity = 'alert' AND verdict IS NULL"
             " AND started_at > now() - make_interval(mins => :since)"
             " AND (CAST(:site AS TEXT) IS NULL OR site_id = :site)"
-            " ORDER BY COALESCE(level, 0.5) DESC, started_at DESC LIMIT :limit"
+            " ORDER BY started_at DESC LIMIT :limit"
         ),
         {"since": since_minutes, "site": site_id, "limit": limit},
     )
