@@ -31,7 +31,7 @@ async def _decide(http: AsyncClient, review_id: str, verdict: str, **extra: Any)
     return await http.put(f"/alerts/demo/{review_id}/verdict", json={"verdict": verdict, **extra})
 
 
-async def test_the_queue_puts_what_the_ai_found_suspicious_first(
+async def test_the_queue_orders_alerts_newest_first_across_levels(
     client: AsyncClient, runtime: Runtime
 ) -> None:
     await _alert(runtime, "1.0-normal", threat=0, start_offset=30)
@@ -42,9 +42,8 @@ async def test_the_queue_puts_what_the_ai_found_suspicious_first(
 
     queue = [a["review_id"] for a in (await client.get("/queue")).json()]
 
-    assert queue == ["4.0-critical", "3.0-suspicious", "2.0-pending", "1.0-normal"], (
-        "no summary yet still needs a look, but mustn't hide alerts the AI found suspicious;"
-        " detections don't enter the queue"
+    assert queue == ["1.0-normal", "2.0-pending", "3.0-suspicious", "4.0-critical"], (
+        "the queue follows event time across levels; detections don't enter the queue"
     )
 
 

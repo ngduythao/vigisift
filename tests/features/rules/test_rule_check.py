@@ -32,8 +32,23 @@ BROWSING = CALM | {
 }
 
 
-async def _summarised(runtime: Runtime, review_id: str, summary: dict[str, Any] = CALM) -> None:
-    raw = message("genai", segment(review_id, severity="alert", end=START + 12, metadata=summary))
+async def _summarised(
+    runtime: Runtime,
+    review_id: str,
+    summary: dict[str, Any] = CALM,
+    *,
+    start_offset: float = 0,
+) -> None:
+    raw = message(
+        "genai",
+        segment(
+            review_id,
+            severity="alert",
+            start=START + start_offset,
+            end=START + start_offset + 12,
+            metadata=summary,
+        ),
+    )
     async with runtime.session() as session:
         await repository.record(session, parse_review_message("demo", raw))
 
@@ -269,17 +284,18 @@ async def test_a_new_summary_is_checked_again_but_a_replay_is_not(
     assert (await _alert(admin, "1.0-resummarised"))["level"] == 0
 
 
-async def test_the_review_queue_puts_rule_flagged_alerts_first(
+async def test_the_review_queue_orders_by_time_when_a_rule_raises_a_flag(
     admin: AsyncClient, runtime: Runtime
 ) -> None:
     await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
-    await _summarised(runtime, "2.0-newer-calm", BROWSING)
+    await _summarised(runtime, "2.0-newer-calm", BROWSING, start_offset=20)
     await _summarised(runtime, "1.0-pocket")
     await check_pending(runtime.session, _picker(), runtime.events)
 
     queue = (await admin.get("/queue", params={"since_minutes": 10080})).json()
 
-    assert [a["review_id"] for a in queue][:1] == ["1.0-pocket"]
+    assert [a["review_id"] for a in queue] == ["2.0-newer-calm", "1.0-pocket"]
+    assert queue[1]["level"] == 1, "the rule flag still raises the alert's effective level"
 
 
 async def test_rules_written_under_old_system_guidance_are_rebuilt_and_pushed(
@@ -297,16 +313,16 @@ async def test_rules_written_under_old_system_guidance_are_rebuilt_and_pushed(
     assert frigate.rules[("demo", "shop_aisle")][0] == rules["prompt"]
 
 
-async def test_an_alert_raised_by_its_rules_leads_the_queue_and_counts_as_flagged(
+async def test_an_alert_raised_by_its_rules_stays_flagged_and_counts_in_metrics(
     admin: AsyncClient, runtime: Runtime
 ) -> None:
     await admin.put("/sites/demo/cameras/shop_aisle/rules", json=RULES)
     await _summarised(runtime, "1.0-raised")
-    await _summarised(runtime, "2.0-browsing", BROWSING)
+    await _summarised(runtime, "2.0-browsing", BROWSING, start_offset=20)
     await check_pending(runtime.session, _picker(), runtime.events)
 
     queue = [a["review_id"] for a in (await admin.get("/queue")).json()]
-    assert queue[0] == "1.0-raised", "the queue orders by the effective level"
+    assert queue == ["2.0-browsing", "1.0-raised"], "the queue orders by event time"
     await admin.put("/alerts/demo/1.0-raised/verdict", json={"verdict": "suspicious"})
     [site] = (await admin.get("/review-metrics")).json()
     assert (site["ai_flagged"], site["recall"]) == (1, 1.0)

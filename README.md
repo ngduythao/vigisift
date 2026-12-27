@@ -48,7 +48,7 @@ flowchart LR
 
 | Area | What it does |
 |---|---|
-| Console | queue (most suspicious first), clips with detector boxes (optional), verdicts, live updates, AI-vs-operator metrics |
+| Console | queue (newest first), clips with detector boxes (optional), verdicts, live updates, AI-vs-operator metrics |
 | Camera rules | normal / suspicious / critical activity per camera, pushed to Frigate and re-pushed after drift |
 | Rule check | the model picks which of the camera's own indicators a summary matches; that can raise the level |
 | Alerts | Frigate's review messages merged into one row per review; a 5-minute catch-up reads back what MQTT missed |
