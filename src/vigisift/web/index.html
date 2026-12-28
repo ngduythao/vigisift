@@ -420,13 +420,12 @@ function showLogin(message = "") {
   // The next person at this screen must not get the last one's live stream, notes or lists.
   if (socket) { socket.onclose = null; socket.close(); socket = null; }
   asking?.abort();
-  for (const name of Object.keys(pending)) clearTimeout(pending[name]);
-  for (const name of Object.keys(failing)) delete failing[name];
+  for (const name of refreshes.keys()) cancelRefresh(name);
   retryMs = 1000;
   notes.clear(); justJudged.clear(); saving.clear(); historyCursor = null; me = null;
   queueTruncated = false;
   for (const list of Object.values(lists)) {
-    list.loads++;
+    list.loads++; list.rowSnapshot = null;
     stopClip(list.detail);
     list.items = new Map(); list.selected = null; list.rendered = list.renderedKey = null;
     list.rows.replaceChildren(); list.detail.replaceChildren();
@@ -516,6 +515,11 @@ function showTab() {
     if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  if (!me) return;
+  for (const [name, job] of refreshes) {
+    if (job.due !== null && tab === refreshTabs[name]) later(name, 0);
+  }
+  if (lists[tab]?.rowSnapshot) renderDetail(tab);
 }
 
 $("tabs").onclick = (event) => {
@@ -576,12 +580,17 @@ function chooseSite(id, reload = true) {
   currentSite = id;
   remember(SITE_KEY, id);
   historyCursor = null;
-  lists.history.items = new Map();
+  for (const list of Object.values(lists)) list.loads++;
+  lists.history.items.clear();
+  lists.history.selected = lists.history.rowSnapshot = null;
+  lists.history.rows.replaceChildren();
+  $("history-older").hidden = true;
   renderSites();
   if (!reload) return;
   closeHistoryAlert();
-  later("queue", loadQueue, 0);
-  later("history", loadHistory, 0);
+  cancelRefresh("queue"); cancelRefresh("history");
+  later("queue", 0);
+  later("history", 0);
 }
 
 const siteParam = () => (currentSite === null ? "" : `&site_id=${encodeURIComponent(currentSite)}`);
@@ -644,6 +653,15 @@ function historyRow(a) {
 function renderRows(name) {
   const list = lists[name];
   const alerts = [...list.items.values()];
+  // Only rebuild the list when visible fields or their order change. A summary can
+  // still change the detail independently. Yesterday's rows gain a date at midnight.
+  const snapshot = JSON.stringify([
+    name === "review" && new Date().toDateString(),
+    currentSite === null && sites.length > 1,
+    alerts.map((a) => [alertKey(a), titleOf(a), levelOf(a), a.camera, a.started_at, name === "history" && a.verdict]),
+  ]);
+  if (snapshot === list.rowSnapshot) return;
+  list.rowSnapshot = snapshot;
   if (name === "review") {
     const empty = text("li", list.empty); empty.className = "empty";
     list.rows.replaceChildren(...(alerts.length ? alerts.map(queueRow) : [empty]));
@@ -973,6 +991,16 @@ function decideBar(name, a) {
 }
 
 function renderDetail(name) {
+  // Keep the sidebar count live without downloading a hidden alert's clip.
+  if (name !== currentTab()) {
+    const list = lists[name];
+    if (list.renderedKey && list.renderedKey !== list.selected) {
+      stopClip(list.detail);
+      list.detail.replaceChildren();
+      list.rendered = list.renderedKey = null;
+    }
+    return;
+  }
   // History's detail stays hidden until an alert opens, and shouldn't fetch a clip before that.
   if (name === "history" && !historyAlertOpen()) return;
   const list = lists[name];
@@ -1034,13 +1062,13 @@ async function decide(name, a, verdict) {
     if (name === "review") {
       showToast(`Marked ${verdict}. Change it in History if needed.`);
       removeFromQueue(key);
-      if (queueTruncated) later("queue", loadQueue);
+      if (queueTruncated) later("queue");
     } else {
       showToast(`Marked ${verdict}.`);
       setButtons(false);
-      later("queue", loadQueue);
+      later("queue");
     }
-    later("history", loadHistory); later("metrics", loadMetrics);
+    later("history"); later("metrics");
   } catch { failed(); } finally { saving.delete(key); }
 }
 
@@ -1141,14 +1169,14 @@ $("history-older").onclick = async () => {
   const fetched = [...lists.history.items.values()].filter((a) => historyCursor === null || a.started_at >= historyCursor);
   const before = historyCursor ?? fetched.at(-1)?.started_at;
   if (!before) return;
-  const site = currentSite;
+  const historyJob = refreshes.get("history");
   const button = $("history-older");
   button.disabled = true;
   try {
     const response = await api(`${HISTORY_PATH()}&limit=${PAGE_SIZE}&started_before=${encodeURIComponent(before)}`);
     if (!response.ok) throw new Error(`older alerts: ${response.status}`);
     const older = await response.json();
-    if (site !== currentSite) return;
+    if (historyJob !== refreshes.get("history")) return;
     if (older.length) historyCursor = older.at(-1).started_at;
     const rows = new Map([...lists.history.items, ...older.map((a) => [alertKey(a), a])]);
     show("history", [...rows.values()].sort((x, y) => (x.started_at < y.started_at ? 1 : -1)));
@@ -1171,9 +1199,11 @@ function markJudged(key, verdict, by) {
 }
 
 async function loadMetrics() {
+  const operator = me;
   const response = await api("/review-metrics?days=7");
   if (!response.ok) throw new Error(`metrics: ${response.status}`);
   const rows = await response.json();
+  if (operator !== me) return;
   const pct = (value) => (value === null ? "–" : `${Math.round(value * 100)}%`);
   const head = document.createElement("tr");
   for (const label of ["Site", "Alerts", "Reviewed", "AI precision", "AI recall", "False alarms/h"]) head.append(text("th", label));
@@ -1185,9 +1215,11 @@ async function loadMetrics() {
 }
 
 async function loadDevices() {
+  const operator = me;
   const response = await api("/devices");
   if (!response.ok) throw new Error(`devices: ${response.status}`);
   const devices = await response.json();
+  if (operator !== me) return;
   $("devices").replaceChildren(...devices.map((d) => {
     const row = document.createElement("tr");
     const dot = text("span", ""); dot.className = "dot" + (d.online ? " on" : "");
@@ -1226,21 +1258,53 @@ function log(line) {
   while ($("events").children.length > 100) $("events").lastChild.remove();
 }
 
-// Turn a burst of events into one reload. A failed reload is reported once in the
-// event log and retried every 10 seconds until it works (or the operator signs out).
-const pending = {};
-const failing = {};
-function later(name, fn, delayMs = 1000) {
-  clearTimeout(pending[name]);
-  pending[name] = setTimeout(() => fn().then(
-    () => { failing[name] = false; },
-    (error) => {
-      console.error(`refreshing ${name} failed`, error);
-      if (!failing[name]) log(`Couldn't refresh ${name}, retrying`);
-      failing[name] = true;
-      if (!$("app").hidden) later(name, fn, 10000);
-    },
-  ), delayMs);
+// Queue also feeds the sidebar count. Other tabs catch up when opened.
+const refreshTabs = { history: "history", metrics: "metrics", devices: "system" };
+const loaders = { queue: loadQueue, history: loadHistory, metrics: loadMetrics, devices: loadDevices };
+const refreshes = new Map();
+
+function cancelRefresh(name) {
+  clearTimeout(refreshes.get(name)?.timer);
+  refreshes.delete(name);
+}
+
+function later(name, delayMs = 1000) {
+  if (!me) return;
+  let job = refreshes.get(name);
+  if (!job) {
+    job = { due: null, running: false, timer: null, failing: false };
+    refreshes.set(name, job);
+  }
+  // The first event starts the clock. More events must not postpone the refresh.
+  if (job.due !== null && delayMs > 0) return;
+  job.due = performance.now() + delayMs;
+  scheduleRefresh(name, job);
+}
+
+function scheduleRefresh(name, job) {
+  if (job.running || job.due === null || (name !== "queue" && currentTab() !== refreshTabs[name])) return;
+  clearTimeout(job.timer);
+  job.timer = setTimeout(() => refresh(name, job), Math.max(0, job.due - performance.now()));
+}
+
+async function refresh(name, job) {
+  if (name !== "queue" && currentTab() !== refreshTabs[name]) return;
+  job.due = null;
+  job.running = true;
+  try {
+    await loaders[name]();
+    job.failing = false;
+  } catch (error) {
+    if (refreshes.get(name) !== job) return;
+    console.error(`refreshing ${name} failed`, error);
+    if (!job.failing) log(`Couldn't refresh ${name}, retrying`);
+    job.failing = true;
+    job.due = performance.now() + 10000;
+  } finally {
+    job.running = false;
+    // If a window elapsed during a slow request, drain it once without overlap.
+    if (refreshes.get(name) === job) scheduleRefresh(name, job);
+  }
 }
 
 function setLive(on) {
@@ -1253,8 +1317,8 @@ function setLive(on) {
 // After a gap in the event stream (a reconnect, or the server's own `resync`), anything may
 // have changed.
 function reloadAll(delayMs = 1000) {
-  later("queue", loadQueue, delayMs); later("history", loadHistory, delayMs);
-  later("metrics", loadMetrics, delayMs); later("devices", loadDevices, delayMs);
+  later("queue", delayMs); later("history", delayMs);
+  later("metrics", delayMs); later("devices", delayMs);
 }
 
 let socket;
@@ -1269,15 +1333,15 @@ function connectEvents() {
     const event = JSON.parse(message.data);
     if (event.type === "camera_alert") {
       log(`alert ${event.site_id}/${event.camera}: ${event.title || event.severity}`);
-      later("queue", loadQueue); later("history", loadHistory); later("metrics", loadMetrics);
+      later("queue"); later("history"); later("metrics");
     } else if (event.type === "alert_verdict") {
       log(`${event.by} judged ${event.site_id}/${event.review_id} ${event.verdict}`);
       removeFromQueue(`${event.site_id}/${event.review_id}`, event.by === me?.username ? null : event.by);
       markJudged(`${event.site_id}/${event.review_id}`, event.verdict, event.by);
-      later("history", loadHistory); later("metrics", loadMetrics);
-    } else if (event.type === "presence") { log(`${event.device_id} is ${event.state}`); later("devices", loadDevices); }
-    else if (event.type === "command") { log(`command ${event.command_id.slice(0, 8)} ${event.status}`); later("devices", loadDevices); }
-    else if (event.type === "telemetry") { later("devices", loadDevices); }
+      later("history"); later("metrics");
+    } else if (event.type === "presence") { log(`${event.device_id} is ${event.state}`); later("devices"); }
+    else if (event.type === "command") { log(`command ${event.command_id.slice(0, 8)} ${event.status}`); later("devices"); }
+    else if (event.type === "telemetry") { later("devices"); }
     else if (event.type === "resync") { log("events may have been missed; reloading"); reloadAll(); }
   };
   // Reconnect on a lost connection, backing off to 30 seconds so a failing
